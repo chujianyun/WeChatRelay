@@ -459,6 +459,68 @@ section.block .sub {
 }
 
 /* Downloads Grid */
+.dl-section-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  flex-wrap: wrap;
+  margin-bottom: 10px;
+}
+
+.dl-section-head h2 {
+  margin: 0 !important;
+}
+
+.dl-version-bar {
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+  font-size: 13px;
+}
+
+.dl-version-pill {
+  display: inline-flex;
+  align-items: center;
+  padding: 4px 10px;
+  border-radius: 999px;
+  background: var(--accent-soft);
+  color: var(--accent);
+  font-weight: 700;
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-size: 12.5px;
+}
+
+.dl-release-date {
+  color: var(--muted);
+  font-size: 12.5px;
+}
+
+.dl-changelog-link {
+  color: var(--accent);
+  font-weight: 600;
+  font-size: 13px;
+}
+
+.dl-changelog-link:hover {
+  text-decoration: underline;
+}
+
+.dl-card-foot {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+
+.dl-meta {
+  font-size: 12px;
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  color: var(--muted);
+}
+
 .download-grid {
   display: grid;
   grid-template-columns: repeat(2, 1fr);

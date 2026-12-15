@@ -161,7 +161,7 @@ final class ShareViewController: NSViewController {
             showSuccess(meta: meta)
 
             autoDismissTask = Task { [weak self] in
-                try? await Task.sleep(nanoseconds: 2_600_000_000)
+                try? await Task.sleep(nanoseconds: 3_600_000_000)
                 guard !Task.isCancelled else { return }
                 self?.closeExtension()
             }

@@ -1,0 +1,199 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>版本发布 · WeChatRelay</title>
+    <meta
+      name="description"
+      content="WeChatRelay 历史版本发布记录与更新日志，包含最新 v0.1.1 及各历史版本的新增功能、体验优化与安装包下载入口。"
+    />
+    <link rel="canonical" href="https://relay.wumingai.xyz/releases/" />
+    <meta name="color-scheme" content="light dark" />
+    <meta name="theme-color" content="#fafafa" />
+    <script>
+      (() => {
+        let mode = "system";
+        try {
+          mode = localStorage.getItem("theme") || "system";
+        } catch {}
+        const mq = window.matchMedia("(prefers-color-scheme: dark)");
+        const apply = () => {
+          const resolved = mode === "system" ? (mq.matches ? "dark" : "light") : mode;
+          document.documentElement.dataset.theme = resolved;
+          const meta = document.querySelector('meta[name="theme-color"]');
+          if (meta) meta.content = resolved === "dark" ? "#0b0c0e" : "#fafafa";
+        };
+        mq.addEventListener("change", () => {
+          if (mode === "system") apply();
+        });
+        window.setThemeMode = (next) => {
+          mode = next;
+          try {
+            if (next === "system") localStorage.removeItem("theme");
+            else localStorage.setItem("theme", next);
+          } catch {}
+          apply();
+        };
+        window.getThemeMode = () => mode;
+        apply();
+      })();
+    </script>
+    <link rel="icon" type="image/png" href="../icon.png" />
+    <link rel="stylesheet" href="../styles.css" />
+    <link rel="stylesheet" href="../docs.css" />
+  </head>
+  <body>
+    <nav class="site-nav">
+      <div class="wrap">
+        <a class="brand" href="../">
+          <img src="../icon.png" alt="WeChatRelay Logo" width="28" height="28" />
+          <span>WeChatRelay</span>
+          <span class="brand-sep" aria-hidden="true">|</span>
+          <span class="brand-sub">版本发布</span>
+        </a>
+
+        <div class="nav-links">
+          <a href="../">首页</a>
+          <a href="../docs/">使用文档</a>
+          <a href="./" style="color: var(--accent); font-weight: 600;">版本发布</a>
+          <a href="../#downloads">下载安装</a>
+          <a href="../#more-tools">悟鸣严选</a>
+          <a href="../#contact">联系我们</a>
+        </div>
+
+        <div class="nav-actions">
+          <a
+            class="icon-btn"
+            href="https://github.com/chujianyun/WeChatRelay"
+            target="_blank"
+            rel="noopener noreferrer"
+            title="GitHub 开源仓库"
+            aria-label="GitHub 开源仓库"
+          >
+            <svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
+              <path
+                fill-rule="evenodd"
+                clip-rule="evenodd"
+                d="M12 2C6.477 2 2 6.484 2 12.017c0 4.425 2.865 8.18 6.839 9.504.5.092.682-.217.682-.483 0-.237-.008-.868-.013-1.703-2.782.605-3.369-1.343-3.369-1.343-.454-1.158-1.11-1.466-1.11-1.466-.908-.62.069-.608.069-.608 1.003.07 1.53 1.032 1.53 1.032.892 1.53 2.341 1.088 2.91.832.092-.647.35-1.088.636-1.338-2.22-.253-4.555-1.113-4.555-4.951 0-1.093.39-1.988 1.029-2.688-.103-.253-.446-1.272.098-2.65 0 0 .84-.27 2.75 1.026A9.564 9.564 0 0 1 12 6.844a9.59 9.59 0 0 1 2.504.337c1.909-1.296 2.747-1.027 2.747-1.027.546 1.379.202 2.398.1 2.651.64.7 1.028 1.595 1.028 2.688 0 3.848-2.339 4.695-4.566 4.943.359.309.678.92.678 1.855 0 1.338-.012 2.419-.012 2.747 0 .268.18.58.688.482A10.02 10.02 0 0 0 22 12.017C22 6.484 17.522 2 12 2Z"
+              />
+            </svg>
+          </a>
+          <button type="button" class="icon-btn" id="theme-toggle" title="切换浅色/深色主题" aria-label="切换主题">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+              <circle cx="12" cy="12" r="4" />
+              <path d="M12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2 12h2M20 12h2M6.34 17.66l-1.41 1.41M19.07 4.93l-1.41 1.41" />
+            </svg>
+          </button>
+          <a
+            class="btn btn-sm"
+            href="https://training.wumingai.xyz"
+            target="_blank"
+            rel="noopener noreferrer"
+          >
+            悟鸣官网
+          </a>
+          <a class="btn btn-primary btn-sm" href="../#downloads">下载 <span id="nav-version" translate="no">v0.1.1</span></a>
+        </div>
+      </div>
+    </nav>
+
+    <main class="releases-shell">
+      <header class="releases-header">
+        <p class="eyebrow">更新日志 · Changelog</p>
+        <h1>版本发布，每次迭代都可追溯</h1>
+        <p class="lede">
+          按时间倒序记录 WeChatRelay 的完整发布历史。所有安装包均提供阿里云 OSS 高速下载与 GitHub Releases 校验对照。
+        </p>
+        <div class="releases-actions">
+          <a class="btn btn-primary btn-sm" href="../#downloads">下载最新版 v0.1.1</a>
+          <a
+            class="btn btn-sm"
+            href="https://github.com/chujianyun/WeChatRelay/releases"
+            target="_blank"
+            rel="noopener noreferrer"
+          >
+            GitHub Releases →
+          </a>
+          <a class="btn btn-sm" href="../docs/">阅读使用文档</a>
+        </div>
+      </header>
+
+      <div class="release-list">
+        <article class="release-entry is-latest" id="v0.1.1">
+          <div class="release-top">
+            <div class="release-ver-wrap">
+              <h2 class="release-ver" translate="no">v0.1.1</h2>
+              <span class="release-tag-latest">最新版本</span>
+            </div>
+            <span class="release-date">2026-12-15</span>
+          </div>
+          <p class="release-summary">
+            体验细节打磨：延长转发完成轻提示停留时间，让用户更从容地看清提示或点击进入工作台脱敏；同步完善官网版本号展示与真实操作演示。
+          </p>
+          <ul class="release-notes">
+            <li><strong>轻提示停留优化</strong>：macOS 分享扩展转发完成后的自动消失时间由 2.6 秒延长至 <strong>3.6 秒</strong>，既不打断操作，又方便按需点击「打开工作台（脱敏）」。</li>
+            <li><strong>构建流程优化</strong>：macOS 打包脚本自动读取当前版本号并在封装 <code>.dmg</code> 前嵌入签名后的 Share Extension、Vision OCR 与 CLI。</li>
+            <li><strong>官网与文档升级</strong>：下载区新增清晰版本号与文件大小标识，新增版本发布记录页，首屏上线真实 4 步操作动图演示。</li>
+          </ul>
+          <div class="release-links">
+            <a class="btn btn-primary btn-sm" href="../#downloads">前往下载 v0.1.1</a>
+            <a
+              class="btn btn-sm"
+              href="https://github.com/chujianyun/WeChatRelay/releases/tag/v0.1.1"
+              target="_blank"
+              rel="noopener noreferrer"
+            >
+              在 GitHub 查看 v0.1.1 →
+            </a>
+          </div>
+        </article>
+
+        <article class="release-entry" id="v0.1.0">
+          <div class="release-top">
+            <div class="release-ver-wrap">
+              <h2 class="release-ver" translate="no">v0.1.0</h2>
+            </div>
+            <span class="release-date">2026-12-15</span>
+          </div>
+          <p class="release-summary">
+            WeChatRelay 首个跨平台版本发布：打通微信 4.1+ 官方系统分享通道，实现零打扰 Markdown 自动复制、本地脱敏还原、离线 OCR 与自动 Agent Skill 联动。
+          </p>
+          <ul class="release-notes">
+            <li><strong>静默自动复制 Markdown</strong>：在微信多选合并转发到 WeChatRelay，安全解压 ZIP（防 Zip Slip，兼容 UTF-8 / UTF-16 / GB18030），自动格式化为标准 Markdown 写入剪贴板，主程序关闭也能直接用。</li>
+            <li><strong>本地隐私脱敏与一键还原</strong>：自动识别发言人、手机号、邮箱、身份证、金额、公司机构名并替换为占位符，脱敏后同步更新剪贴板与 Skill 输出；AI 回复后支持一键还原真实信息。</li>
+            <li><strong>系统原生离线 OCR</strong>：macOS 调用 Apple Vision、Windows 调用 WinRT 离线 OCR，免费识别聊天截图文字并内嵌上下文。</li>
+            <li><strong>自动安装 Agent Skill + 原生 CLI</strong>：首次打开自动安装 <code>wechat-relay</code> Skill，支持直接用自然语言让智能体读取刚转发的微信聊天。</li>
+            <li><strong>多架构独立构建</strong>：提供 macOS Apple Silicon (<code>arm64</code>) 与 Intel (<code>x86_64</code>) 独立安装包，以及 Windows <code>x64</code> / <code>arm64</code> 构建与 Sparse MSIX 适配。</li>
+          </ul>
+          <div class="release-links">
+            <a
+              class="btn btn-sm"
+              href="https://github.com/chujianyun/WeChatRelay/releases/tag/v0.1.0"
+              target="_blank"
+              rel="noopener noreferrer"
+            >
+              在 GitHub 查看 v0.1.0 →
+            </a>
+          </div>
+        </article>
+      </div>
+    </main>
+
+    <footer>
+      <div class="wrap">
+        <div>© 2026 WeChatRelay · 悟鸣 AI 自研工具系列</div>
+        <div class="links">
+          <a href="../">返回首页</a>
+          <a href="../docs/">使用文档</a>
+          <a href="https://redaction.wumingai.xyz/" target="_blank" rel="noopener noreferrer">悟鸣脱敏</a>
+          <a href="https://paste.wumingai.xyz/" target="_blank" rel="noopener noreferrer">WPaste</a>
+          <a href="../#downloads">下载客户端</a>
+          <a href="../#contact">联系我们</a>
+        </div>
+      </div>
+    </footer>
+
+    <script src="../app.js"></script>
+  </body>
+</html>

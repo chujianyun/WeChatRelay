@@ -56,6 +56,7 @@
           <a href="#skill">智能体联动</a>
           <a href="#downloads">下载安装</a>
           <a href="./docs/">使用文档</a>
+          <a href="./releases/">版本发布</a>
           <a href="#contact">联系我们</a>
         </div>
 
@@ -90,7 +91,7 @@
           >
             悟鸣官网
           </a>
-          <a class="btn btn-primary btn-sm" href="#downloads">下载 v0.1.0</a>
+          <a class="btn btn-primary btn-sm" href="#downloads">下载 <span id="nav-version" translate="no">v0.1.1</span></a>
         </div>
       </div>
     </nav>
@@ -123,8 +124,8 @@
           <div class="flow-showcase" id="flow">
             <div class="hero-visual-frame">
               <img
-                src="https://mingmingruyue-hz.oss-cn-hangzhou.aliyuncs.com/2025/wechatrelay-workflow-demo.gif"
-                alt="WeChatRelay 真实操作演示动图：微信合并转发 → 选择 WeChatRelay → 轻提示自动复制 Markdown → 粘贴给 AI 自动读图"
+                src="https://mingmingruyue-hz.oss-cn-hangzhou.aliyuncs.com/2025/wechatrelay-workflow-demo-v2.gif"
+                alt="WeChatRelay 5 步真实操作演示动图：多选消息合并转发 → 点击其他应用 → 选择 WeChatRelay → 轻提示自动复制 Markdown → 粘贴给 AI 自动读图"
                 loading="eager"
               />
             </div>
@@ -138,7 +139,7 @@
               <div class="flow-step">
                 <div class="step-num">2</div>
                 <h3>静默整理，轻提示即走</h3>
-                <p>后台自动安全解压、整理为标准 Markdown 并写入剪贴板，2.6 秒轻提示后自动消失。</p>
+                <p>后台自动安全解压、整理为标准 Markdown 并写入剪贴板，3.6 秒轻提示后自动消失。</p>
               </div>
               <div class="flow-step">
                 <div class="step-num">3</div>
@@ -284,7 +285,14 @@
       <section id="downloads" class="block">
         <div class="wrap">
           <p class="eyebrow">下载安装</p>
-          <h2>选择你的电脑系统</h2>
+          <div class="dl-section-head">
+            <h2>选择你的电脑系统</h2>
+            <div class="dl-version-bar">
+              <span class="dl-version-pill" id="release-version-pill" translate="no">当前版本 v0.1.1</span>
+              <span class="dl-release-date" id="release-date">2026-12-15</span>
+              <a class="dl-changelog-link" href="./releases/">查看版本记录 →</a>
+            </div>
+          </div>
           <p class="sub">
             所有版本均开源免费、无账号登录、完全本地运行。macOS 请按芯片选择 Apple Silicon（M 系列）或 Intel 版本；Windows 绝大多数电脑直接选 x64 即可。
           </p>
@@ -301,7 +309,7 @@
                 </div>
                 <p class="dl-note">原生编译，内嵌 Share Extension、Apple Vision 离线 OCR 与 CLI。</p>
               </div>
-              <div>
+              <div class="dl-card-foot">
                 <a
                   class="btn btn-sm dl-btn"
                   href="https://github.com/chujianyun/WeChatRelay/releases/latest"
@@ -310,6 +318,7 @@
                 >
                   下载 Apple Silicon 版 (.dmg)
                 </a>
+                <span class="dl-meta" data-meta="mac-arm64" translate="no">v0.1.1 · DMG</span>
               </div>
             </div>
 
@@ -324,7 +333,7 @@
                 </div>
                 <p class="dl-note">面向 Intel 处理器 Mac，同样内嵌 Share Extension 与离线 OCR。</p>
               </div>
-              <div>
+              <div class="dl-card-foot">
                 <a
                   class="btn btn-sm dl-btn"
                   href="https://github.com/chujianyun/WeChatRelay/releases/latest"
@@ -333,6 +342,7 @@
                 >
                   下载 Intel Mac 版 (.dmg)
                 </a>
+                <span class="dl-meta" data-meta="mac-intel" translate="no">v0.1.1 · DMG</span>
               </div>
             </div>
 
@@ -347,7 +357,7 @@
                 </div>
                 <p class="dl-note">覆盖 95%+ Windows 10/11 电脑，支持 Sparse MSIX 接入微信 4.1+ 与拖拽导入。</p>
               </div>
-              <div>
+              <div class="dl-card-foot">
                 <a
                   class="btn btn-sm dl-btn"
                   href="https://github.com/chujianyun/WeChatRelay/releases/latest"
@@ -356,6 +366,7 @@
                 >
                   下载 Windows x64 版 (.exe)
                 </a>
+                <span class="dl-meta" data-meta="win-x64" translate="no">v0.1.1 · EXE</span>
               </div>
             </div>
 
@@ -370,7 +381,7 @@
                 </div>
                 <p class="dl-note">适用于高通骁龙 X 等 Windows ARM 笔记本，原生性能运行。</p>
               </div>
-              <div>
+              <div class="dl-card-foot">
                 <a
                   class="btn btn-sm dl-btn"
                   href="https://github.com/chujianyun/WeChatRelay/releases/latest"
@@ -379,6 +390,7 @@
                 >
                   下载 Windows ARM64 版
                 </a>
+                <span class="dl-meta" data-meta="win-arm64" translate="no">v0.1.1 · EXE</span>
               </div>
             </div>
           </div>
@@ -407,7 +419,7 @@
             <details class="faq-item">
               <summary>为什么转发完没有弹出主界面？我要脱敏怎么办？</summary>
               <p>
-                为了不打断你的思路，默认采用「自动复制 Markdown + 2.6 秒轻提示自动消失」的极速体验。如果你这次聊天包含客户隐私需要脱敏，只需在轻提示上点一下「打开工作台（脱敏）」，或随时从应用列表打开 WeChatRelay 即可。
+                为了不打断你的思路，默认采用「自动复制 Markdown + 3.6 秒轻提示自动消失」的极速体验。如果你这次聊天包含客户隐私需要脱敏，只需在轻提示上点一下「打开工作台（脱敏）」，或随时从应用列表打开 WeChatRelay 即可。
               </p>
             </details>
 
@@ -529,6 +541,7 @@
         <div>© 2026 WeChatRelay · 悟鸣 AI 自研工具系列</div>
         <div class="links">
           <a href="./docs/">使用文档</a>
+          <a href="./releases/">版本发布</a>
           <a href="https://redaction.wumingai.xyz/" target="_blank" rel="noopener noreferrer">悟鸣脱敏</a>
           <a href="https://paste.wumingai.xyz/" target="_blank" rel="noopener noreferrer">WPaste</a>
           <a href="https://zip.wumingai.xyz/" target="_blank" rel="noopener noreferrer">轻压</a>

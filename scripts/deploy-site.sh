@@ -34,7 +34,7 @@ if [[ "$DRY_RUN" -eq 0 && -z "${REMOTE_HOST//[[:space:]]/}" ]]; then
   exit 1
 fi
 
-for f in index.html styles.css docs.css app.js releases.json icon.png tool-redaction.png tool-wpaste.png wechat-qr.jpg official-account-qr.jpg docs/index.html; do
+for f in index.html styles.css docs.css app.js releases.json icon.png tool-redaction.png tool-wpaste.png wechat-qr.jpg official-account-qr.jpg docs/index.html releases/index.html; do
   if [[ ! -f "$WEBSITE_DIR/$f" ]]; then
     echo "ERROR: Missing required website file: $WEBSITE_DIR/$f" >&2
     exit 1

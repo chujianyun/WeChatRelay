@@ -40,6 +40,8 @@ build_one() {
     cp "target/${rust_target}/release/wechat-relay" "$app_bundle/Contents/MacOS/wechat-relay"
     bash "$ROOT_DIR/native/macos/embed-share-extension.sh" "$app_bundle" "$arch" "$SIGN_IDENTITY"
 
+    local app_ver
+    app_ver="$(awk -F'"' '/^version =/{print $2; exit}' "$ROOT_DIR/Cargo.toml")"
     local dmg_arch="$arch"
     [[ "$arch" == "arm64" ]] && dmg_arch="aarch64"
     [[ "$arch" == "x86_64" ]] && dmg_arch="x64"
@@ -50,7 +52,7 @@ build_one() {
     cp -R "$app_bundle" "$stage_dir/WeChatRelay.app"
     ln -s /Applications "$stage_dir/Applications"
     hdiutil create -volname "WeChatRelay" -srcfolder "$stage_dir" -ov -format UDZO \
-      "$dmg_dir/WeChatRelay_0.1.0_${dmg_arch}.dmg" >/dev/null
+      "$dmg_dir/WeChatRelay_${app_ver}_${dmg_arch}.dmg" >/dev/null
     rm -rf "$stage_dir"
   fi
 }

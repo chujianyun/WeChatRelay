@@ -258,6 +258,115 @@
   text-align: center;
 }
 
+/* Releases / Changelog Page */
+.releases-shell {
+  max-width: 880px;
+  margin: 0 auto;
+  padding: 48px 24px 80px;
+}
+
+.releases-header {
+  padding-bottom: 28px;
+  border-bottom: 1px solid var(--border);
+  margin-bottom: 36px;
+}
+
+.releases-header h1 {
+  margin: 0 0 12px;
+  font-size: clamp(28px, 4vw, 40px);
+  letter-spacing: -0.02em;
+  line-height: 1.2;
+}
+
+.releases-header .lede {
+  margin: 0 0 22px;
+  font-size: 15.5px;
+  color: var(--text-secondary);
+}
+
+.releases-actions {
+  display: flex;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
+.release-list {
+  display: grid;
+  gap: 24px;
+}
+
+.release-entry {
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: 16px;
+  padding: 24px 26px;
+  box-shadow: var(--shadow-sm);
+}
+
+.release-entry.is-latest {
+  border-color: color-mix(in srgb, var(--accent) 55%, var(--border));
+}
+
+.release-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+  margin-bottom: 12px;
+}
+
+.release-ver-wrap {
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.release-ver {
+  margin: 0;
+  font-size: 22px;
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+}
+
+.release-tag-latest {
+  font-size: 11.5px;
+  font-weight: 700;
+  padding: 3px 9px;
+  border-radius: 999px;
+  background: var(--accent);
+  color: #fff;
+}
+
+.release-date {
+  font-size: 13px;
+  color: var(--muted);
+}
+
+.release-summary {
+  margin: 0 0 14px;
+  font-size: 14.5px;
+  color: var(--text-secondary);
+}
+
+.release-notes {
+  margin: 0 0 18px;
+  padding-left: 20px;
+  font-size: 14px;
+  color: var(--text-secondary);
+}
+
+.release-notes li {
+  margin-bottom: 6px;
+}
+
+.release-links {
+  display: flex;
+  gap: 10px;
+  flex-wrap: wrap;
+  padding-top: 14px;
+  border-top: 1px solid var(--border);
+}
+
 @media (max-width: 860px) {
   .docs-shell {
     grid-template-columns: 1fr;

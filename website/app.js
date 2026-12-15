@@ -157,13 +157,23 @@
 
   async function hydrateDownloads(platformKey) {
     try {
-      const releasesPath = window.location.pathname.includes("/docs")
-        ? "../releases.json"
-        : "./releases.json";
+      const inSubdir =
+        window.location.pathname.includes("/docs") ||
+        window.location.pathname.includes("/releases");
+      const releasesPath = inSubdir ? "../releases.json" : "./releases.json";
       const resp = await fetch(releasesPath, { cache: "no-cache" });
       if (!resp.ok) return;
       const manifest = await resp.json();
       const version = manifest.version || "";
+      const vLabel = version ? `v${version}` : "";
+
+      const navVer = document.getElementById("nav-version");
+      if (navVer && vLabel) navVer.textContent = vLabel;
+      const pill = document.getElementById("release-version-pill");
+      if (pill && vLabel) pill.textContent = `当前版本 ${vLabel}`;
+      const relDate = document.getElementById("release-date");
+      if (relDate && manifest.releasedAt) relDate.textContent = manifest.releasedAt;
+
       const byKey = new Map();
       (manifest.artifacts || []).forEach((art) => {
         if (art.platformKey) byKey.set(art.platformKey, art);
@@ -173,8 +183,13 @@
         const key = card.getAttribute("data-platform");
         const art = byKey.get(key);
         const btn = card.querySelector(".dl-btn");
+        const meta = card.querySelector(".dl-meta");
         if (art && btn) {
           btn.href = toTrackedDownloadUrl(version, art.filename, art.url);
+        }
+        if (art && meta) {
+          const sizePart = art.sizeText && art.sizeText !== "--" ? ` · ${art.sizeText}` : "";
+          meta.textContent = `${vLabel} · ${art.format || ""}${sizePart}`;
         }
       });
 
