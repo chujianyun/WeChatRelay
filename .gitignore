@@ -1,0 +1,24 @@
+# Rust
+/target/
+**/target/
+Cargo.lock
+
+# Node / Frontend
+node_modules/
+dist/
+.vite/
+
+# macOS / Xcode
+.DS_Store
+*.xcworkspace/xcuserdata/
+*.xcodeproj/xcuserdata/
+build/
+
+# Windows
+*.msix
+*.appx
+*.pfx
+*.cer
+
+# Local runtime data
+.wechat-relay/

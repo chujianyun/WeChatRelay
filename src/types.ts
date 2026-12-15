@@ -1,0 +1,75 @@
+export type AttachmentKind = "image" | "video" | "audio" | "file";
+export type OutputFormat = "markdown" | "xml" | "plain";
+
+export interface AttachmentItem {
+  id: string;
+  file_name: string;
+  path: string;
+  kind: AttachmentKind;
+  ocr_text: string | null;
+}
+
+export interface ChatMessage {
+  id: string;
+  speaker: string | null;
+  timestamp: string | null;
+  content: string;
+  selected: boolean;
+  is_noise: boolean;
+}
+
+export interface RedactionEntry {
+  placeholder: string;
+  original: string;
+  category: string;
+}
+
+export interface ChatBatch {
+  id: string;
+  title: string;
+  created_at: string;
+  source_dir: string | null;
+  raw_text: string;
+  messages: ChatMessage[];
+  attachments: AttachmentItem[];
+  redacted: boolean;
+  redaction_map: RedactionEntry[];
+  include_ocr: boolean;
+  prompt_prefix: string | null;
+}
+
+export interface BatchSummary {
+  id: string;
+  title: string;
+  created_at: string;
+  message_count: number;
+  selected_count: number;
+  attachment_count: number;
+  redacted: boolean;
+  char_count: number;
+  estimated_tokens: number;
+}
+
+export interface ImportOutcome {
+  batch: ChatBatch;
+  rendered_output: string;
+  copied_to_clipboard: boolean;
+  summary_line: string;
+  estimated_tokens: number;
+}
+
+export interface AppSettings {
+  auto_copy_markdown: boolean;
+  auto_redact_on_import: boolean;
+  auto_ocr_images: boolean;
+  popup_on_import: boolean;
+  default_format: OutputFormat;
+  redact_speakers: boolean;
+  custom_redact_terms: string[];
+  auto_install_skill: boolean;
+}
+
+export interface SkillInstallReport {
+  installed_paths: string[];
+  version: string;
+}

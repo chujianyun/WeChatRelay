@@ -1,0 +1,15 @@
+[package]
+name = "wechat-relay-cli"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[[bin]]
+name = "wechat-relay"
+path = "src/main.rs"
+
+[dependencies]
+anyhow.workspace = true
+clap.workspace = true
+serde_json.workspace = true
+wechat-relay-core = { path = "../core" }

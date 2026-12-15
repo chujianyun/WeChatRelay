@@ -1,0 +1,47 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+# Build WeChatRelay for macOS Apple Silicon (arm64) and/or Intel (x86_64)
+# Usage:
+#   ./scripts/build-macos.sh arm64
+#   ./scripts/build-macos.sh x86_64
+#   ./scripts/build-macos.sh all
+
+ARCH_ARG="${1:-all}"
+SIGN_IDENTITY="${MACOS_SIGN_IDENTITY:--}"
+ROOT_DIR="$(cd "$(dirname "$0")/.." && pwd)"
+cd "$ROOT_DIR"
+
+build_one() {
+  local arch="$1"
+  local rust_target=""
+  if [[ "$arch" == "arm64" ]]; then
+    rust_target="aarch64-apple-darwin"
+  elif [[ "$arch" == "x86_64" ]]; then
+    rust_target="x86_64-apple-darwin"
+  else
+    echo "Unsupported macOS arch: $arch" >&2
+    exit 1
+  fi
+
+  echo "=== Building WeChatRelay CLI ($rust_target) ==="
+  cargo build --release -p wechat-relay-cli --target "$rust_target"
+
+  echo "=== Building WeChatRelay Desktop App ($rust_target) ==="
+  pnpm tauri build --target "$rust_target" --bundles app,dmg
+
+  local app_bundle="target/${rust_target}/release/bundle/macos/WeChatRelay.app"
+  if [[ -d "$app_bundle" ]]; then
+    cp "target/${rust_target}/release/wechat-relay" "$app_bundle/Contents/MacOS/wechat-relay"
+    bash "$ROOT_DIR/native/macos/embed-share-extension.sh" "$app_bundle" "$arch" "$SIGN_IDENTITY"
+  fi
+}
+
+chmod +x "$ROOT_DIR/native/macos/embed-share-extension.sh"
+
+if [[ "$ARCH_ARG" == "all" ]]; then
+  build_one arm64
+  build_one x86_64
+else
+  build_one "$ARCH_ARG"
+fi
