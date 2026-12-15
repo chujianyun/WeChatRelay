@@ -1,31 +1,51 @@
 {
   "version": "0.1.0",
-  "date": "2026-12-15",
+  "releasedAt": "2026-12-15",
   "releaseUrl": "https://github.com/chujianyun/WeChatRelay/releases",
-  "downloads": {
-    "macArm64": {
-      "label": "macOS（Apple 芯片 M1/M2/M3/M4）",
-      "arch": "aarch64",
+  "artifacts": [
+    {
+      "id": "macos-arm64",
+      "platformKey": "mac-arm64",
+      "label": "macOS · Apple 芯片（M1 / M2 / M3 / M4）",
+      "subtitle": "Apple Silicon (arm64)",
+      "format": "DMG",
+      "filename": "WeChatRelay_0.1.0_aarch64.dmg",
       "url": "https://github.com/chujianyun/WeChatRelay/releases/latest",
-      "note": "含原生 Share Extension、Vision 离线 OCR 与 CLI"
+      "sizeText": "3.7 MB",
+      "sha256": ""
     },
-    "macIntel": {
-      "label": "macOS（Intel 芯片）",
-      "arch": "x86_64",
+    {
+      "id": "macos-x86_64",
+      "platformKey": "mac-intel",
+      "label": "macOS · Intel 芯片",
+      "subtitle": "Intel (x86_64)",
+      "format": "DMG",
+      "filename": "WeChatRelay_0.1.0_x64.dmg",
       "url": "https://github.com/chujianyun/WeChatRelay/releases/latest",
-      "note": "含原生 Share Extension、Vision 离线 OCR 与 CLI"
+      "sizeText": "--",
+      "sha256": ""
     },
-    "winX64": {
-      "label": "Windows（x64 64 位主力版）",
-      "arch": "x64",
+    {
+      "id": "windows-x64",
+      "platformKey": "win-x64",
+      "label": "Windows · 64 位主力版",
+      "subtitle": "Windows x64",
+      "format": "EXE",
+      "filename": "WeChatRelay_0.1.0_x64-setup.exe",
       "url": "https://github.com/chujianyun/WeChatRelay/releases/latest",
-      "note": "覆盖 95%+ Windows 电脑，含 Sparse MSIX 与 CLI"
+      "sizeText": "--",
+      "sha256": ""
     },
-    "winArm64": {
-      "label": "Windows（ARM64 原生版）",
-      "arch": "arm64",
+    {
+      "id": "windows-arm64",
+      "platformKey": "win-arm64",
+      "label": "Windows · ARM64 原生版",
+      "subtitle": "Windows ARM64",
+      "format": "EXE",
+      "filename": "WeChatRelay_0.1.0_arm64-setup.exe",
       "url": "https://github.com/chujianyun/WeChatRelay/releases/latest",
-      "note": "适用于高通骁龙 X 等 Windows ARM 设备"
+      "sizeText": "--",
+      "sha256": ""
     }
-  }
+  ]
 }

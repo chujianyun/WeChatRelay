@@ -10,6 +10,83 @@
     });
   }
 
+  // 访问、事件与下载统计：接入统一中台 admin.wumingai.xyz（site_id=relay）
+  function trackingInfo() {
+    let from = "";
+    let ref = "";
+    try {
+      const page = new URLSearchParams(window.location.search);
+      from = (page.get("from") || page.get("utm_source") || "").slice(0, 64);
+      if (document.referrer) {
+        const u = new URL(document.referrer);
+        if (u.host && u.host !== window.location.host) ref = u.host;
+      }
+    } catch (_) {}
+    return { from, ref };
+  }
+
+  function trackingParams() {
+    const params = new URLSearchParams();
+    const { from, ref } = trackingInfo();
+    if (from) params.set("from", from);
+    if (ref) params.set("ref", ref);
+    const qs = params.toString();
+    return qs ? `?${qs}` : "";
+  }
+
+  function isLocalPreview() {
+    const h = window.location.hostname;
+    return h === "127.0.0.1" || h === "localhost" || window.location.protocol === "file:";
+  }
+
+  function reportVisit() {
+    try {
+      if (window.location.protocol !== "http:" && window.location.protocol !== "https:") return;
+      if (isLocalPreview()) return;
+      const { from, ref } = trackingInfo();
+      fetch("/api/visit", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          site_id: "relay",
+          path: window.location.pathname || "/",
+          from,
+          ref,
+        }),
+        keepalive: true,
+      }).catch(() => {});
+    } catch (_) {}
+  }
+
+  function reportEvent(eventType, target, label) {
+    try {
+      if (window.location.protocol !== "http:" && window.location.protocol !== "https:") return;
+      if (isLocalPreview()) return;
+      const { from, ref } = trackingInfo();
+      fetch("/api/event", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          site_id: "relay",
+          event_type: eventType,
+          target: String(target || "").slice(0, 256),
+          label: String(label || "").slice(0, 128),
+          path: window.location.pathname || "/",
+          from,
+          ref,
+        }),
+        keepalive: true,
+      }).catch(() => {});
+    } catch (_) {}
+  }
+
+  function toTrackedDownloadUrl(version, filename, fallbackUrl) {
+    if (!isLocalPreview() && version && filename) {
+      return `/d/v${version}/${encodeURIComponent(filename)}` + trackingParams();
+    }
+    return fallbackUrl;
+  }
+
   function detectMacArchByWebGL() {
     try {
       const canvas = document.createElement("canvas");
@@ -78,6 +155,39 @@
     },
   };
 
+  async function hydrateDownloads(platformKey) {
+    try {
+      const releasesPath = window.location.pathname.includes("/docs")
+        ? "../releases.json"
+        : "./releases.json";
+      const resp = await fetch(releasesPath, { cache: "no-cache" });
+      if (!resp.ok) return;
+      const manifest = await resp.json();
+      const version = manifest.version || "";
+      const byKey = new Map();
+      (manifest.artifacts || []).forEach((art) => {
+        if (art.platformKey) byKey.set(art.platformKey, art);
+      });
+
+      document.querySelectorAll(".dl-card[data-platform]").forEach((card) => {
+        const key = card.getAttribute("data-platform");
+        const art = byKey.get(key);
+        const btn = card.querySelector(".dl-btn");
+        if (art && btn) {
+          btn.href = toTrackedDownloadUrl(version, art.filename, art.url);
+        }
+      });
+
+      if (platformKey && byKey.has(platformKey)) {
+        const art = byKey.get(platformKey);
+        const primaryBtn = document.getElementById("hero-primary-download");
+        if (primaryBtn && !isLocalPreview()) {
+          primaryBtn.href = toTrackedDownloadUrl(version, art.filename, art.url);
+        }
+      }
+    } catch (_) {}
+  }
+
   detectPlatformKey().then((platformKey) => {
     const primaryBtn = document.getElementById("hero-primary-download");
     const primaryNote = document.getElementById("hero-platform-note");
@@ -95,9 +205,27 @@
       const btn = card.querySelector(".dl-btn");
       if (btn) btn.classList.toggle("btn-primary", Boolean(matched));
     });
+
+    hydrateDownloads(platformKey);
   });
 
-  // Copy CLI command helper
+  // Track clicks on 悟鸣严选 & outbound links
+  document.querySelectorAll(".tool-card").forEach((el) => {
+    el.addEventListener("click", () => {
+      const title = el.querySelector("h3")?.textContent?.trim() || "";
+      reportEvent("click_related", el.getAttribute("href") || "", title);
+    });
+  });
+
+  document.querySelectorAll('a[href^="https://"]').forEach((el) => {
+    if (el.classList.contains("tool-card")) return;
+    el.addEventListener("click", () => {
+      const label = (el.textContent || el.getAttribute("title") || "").trim();
+      reportEvent("click_outbound", el.getAttribute("href") || "", label);
+    });
+  });
+
+  // Copy prompt helper
   document.querySelectorAll("[data-copy]").forEach((btn) => {
     btn.addEventListener("click", async () => {
       const text = btn.getAttribute("data-copy");
@@ -112,4 +240,6 @@
       } catch {}
     });
   });
+
+  reportVisit();
 })();
