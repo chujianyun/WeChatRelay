@@ -133,7 +133,10 @@ pub fn build_redaction_map_with_exclusions(
         for msg in &batch.messages {
             if let Some(speaker) = &msg.speaker {
                 let s = speaker.trim();
-                if !s.is_empty() && speaker_seen.insert(s.to_string()) {
+                if !s.is_empty()
+                    && !crate::parser::is_date_or_time_like(s)
+                    && speaker_seen.insert(s.to_string())
+                {
                     register(s, "speaker", "人物");
                 }
             }

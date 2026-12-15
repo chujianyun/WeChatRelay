@@ -6,7 +6,7 @@ use crate::models::{
     InboxImportError, OutputFormat, RestoreResult,
 };
 use crate::ocr::{recognize_image_text_with_cancel, DEFAULT_OCR_TIMEOUT};
-use crate::parser::parse_transcript;
+use crate::parser::{is_date_or_time_like, parse_transcript};
 use crate::redactor::{build_redaction_map, restore_redacted_text_detailed};
 use anyhow::{anyhow, Context, Result};
 use chrono::{Duration as ChronoDuration, Utc};
@@ -296,11 +296,48 @@ impl RelayStore {
         Ok(())
     }
 
+    fn repair_legacy_misparse(&self, batch: &mut ChatBatch) -> bool {
+        if batch.raw_text.trim().is_empty() {
+            return false;
+        }
+        let has_date_speaker = batch.messages.iter().any(|m| {
+            m.speaker
+                .as_deref()
+                .map(is_date_or_time_like)
+                .unwrap_or(false)
+        });
+        if !has_date_speaker {
+            return false;
+        }
+        let reparsed = parse_transcript(&batch.raw_text);
+        if reparsed.is_empty()
+            || reparsed.iter().any(|m| {
+                m.speaker
+                    .as_deref()
+                    .map(is_date_or_time_like)
+                    .unwrap_or(false)
+            })
+        {
+            return false;
+        }
+        let settings = self.load_settings();
+        batch.messages = reparsed;
+        batch.redaction_map = build_redaction_map(
+            batch,
+            settings.redact_speakers,
+            &settings.custom_redact_terms,
+        );
+        true
+    }
+
     pub fn get_batch(&self, batch_id: &str) -> Result<ChatBatch> {
         let path = self.batches_dir().join(batch_id).join("batch.json");
         let content =
             fs::read_to_string(&path).with_context(|| format!("找不到批次: {batch_id}"))?;
-        let batch: ChatBatch = serde_json::from_str(&content)?;
+        let mut batch: ChatBatch = serde_json::from_str(&content)?;
+        if self.repair_legacy_misparse(&mut batch) {
+            let _ = self.save_batch(&batch);
+        }
         Ok(batch)
     }
 
@@ -322,7 +359,10 @@ impl RelayStore {
                 continue;
             }
             if let Ok(raw) = fs::read_to_string(&meta_path) {
-                if let Ok(batch) = serde_json::from_str::<ChatBatch>(&raw) {
+                if let Ok(mut batch) = serde_json::from_str::<ChatBatch>(&raw) {
+                    if self.repair_legacy_misparse(&mut batch) {
+                        let _ = self.save_batch(&batch);
+                    }
                     let rendered = render_batch(&batch, OutputFormat::Markdown);
                     let selected_count = batch.messages.iter().filter(|m| m.selected).count();
                     batches.push(BatchSummary {

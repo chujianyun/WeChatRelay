@@ -311,4 +311,147 @@ mod tests {
         // Exclusion of "50000元" should be preserved across rebuild
         assert!(with_custom.rendered_output.contains("50000元"));
     }
+
+    #[test]
+    fn parses_wechat_two_line_merged_forward_and_never_redacts_dates_as_speakers() {
+        let tmp = TempDir::new().unwrap();
+        let store = RelayStore::open_at(tmp.path().join("data")).unwrap();
+
+        let transcript = "\
+·一夕🐳
+2026年12月15日 14:18
+刘老师好，我们年后想约一节 AI 课程。
+
+·悟鸣
+2026年12月15日 14:19
+这个我这边没问题的。
+
+另外实战驱动、轻理论，效果会更好。
+
+·一夕🐳
+2026年12月15日 14:20
+好的，谢谢 @悟鸣";
+
+        let outcome = store
+            .import_plain_text(transcript, None, Some(false), false)
+            .unwrap();
+
+        assert_eq!(outcome.batch.messages.len(), 3);
+        assert_eq!(outcome.batch.messages[0].speaker.as_deref(), Some("一夕🐳"));
+        assert_eq!(
+            outcome.batch.messages[0].timestamp.as_deref(),
+            Some("2026年12月15日 14:18")
+        );
+        assert_eq!(
+            outcome.batch.messages[0].content,
+            "刘老师好，我们年后想约一节 AI 课程。"
+        );
+
+        assert_eq!(outcome.batch.messages[1].speaker.as_deref(), Some("悟鸣"));
+        assert_eq!(
+            outcome.batch.messages[1].timestamp.as_deref(),
+            Some("2026年12月15日 14:19")
+        );
+        assert!(outcome.batch.messages[1].content.contains("这个我这边没问题的。"));
+        assert!(outcome.batch.messages[1].content.contains("另外实战驱动"));
+        assert!(!outcome.batch.messages[1].content.contains("·一夕"));
+
+        assert_eq!(outcome.batch.messages[2].speaker.as_deref(), Some("一夕🐳"));
+        assert_eq!(
+            outcome.batch.messages[2].timestamp.as_deref(),
+            Some("2026年12月15日 14:20")
+        );
+        assert_eq!(outcome.batch.messages[2].content, "好的，谢谢 @悟鸣");
+
+        // Verify Markdown formatting: speaker first, timestamp on the right, content below
+        assert!(outcome
+            .rendered_output
+            .contains("**一夕🐳** `2026年12月15日 14:18`\n刘老师好"));
+        assert!(outcome
+            .rendered_output
+            .contains("**悟鸣** `2026年12月15日 14:19`\n这个我这边没问题的。"));
+
+        // Verify redaction maps real speakers (not dates!)
+        let redacted = store
+            .set_redacted(&outcome.batch.id, true, false)
+            .unwrap();
+        assert!(redacted
+            .batch
+            .redaction_map
+            .iter()
+            .any(|e| e.original == "一夕🐳" && e.placeholder == "[人物A]"));
+        assert!(redacted
+            .batch
+            .redaction_map
+            .iter()
+            .any(|e| e.original == "悟鸣" && e.placeholder == "[人物B]"));
+        assert!(!redacted
+            .batch
+            .redaction_map
+            .iter()
+            .any(|e| e.original.contains("2026年12月15日")));
+        assert!(redacted
+            .rendered_output
+            .contains("**[人物A]** `2026年12月15日 14:18`"));
+        assert!(redacted.rendered_output.contains("好的，谢谢 @[人物B]"));
+    }
+
+    #[test]
+    fn parses_single_line_chinese_date_header_and_repairs_legacy_misparsed_batch() {
+        let tmp = TempDir::new().unwrap();
+        let store = RelayStore::open_at(tmp.path().join("data")).unwrap();
+
+        let single_line = "张三 2026年12月15日 10:01\n早上好\n\n李四 12月15日 10:02\n早";
+        let outcome = store
+            .import_plain_text(single_line, None, Some(false), false)
+            .unwrap();
+        assert_eq!(outcome.batch.messages.len(), 2);
+        assert_eq!(outcome.batch.messages[0].speaker.as_deref(), Some("张三"));
+        assert_eq!(
+            outcome.batch.messages[0].timestamp.as_deref(),
+            Some("2026年12月15日 10:01")
+        );
+        assert_eq!(outcome.batch.messages[1].speaker.as_deref(), Some("李四"));
+        assert_eq!(
+            outcome.batch.messages[1].timestamp.as_deref(),
+            Some("12月15日 10:02")
+        );
+
+        // Simulate a legacy misparsed batch where date was stored as speaker
+        let mut legacy = store
+            .import_plain_text(
+                "·悟鸣\n2026年12月15日 14:22\n第一条消息\n\n·一夕🐳\n2026年12月15日 14:23\n第二条消息",
+                None,
+                Some(false),
+                false,
+            )
+            .unwrap()
+            .batch;
+        legacy.messages = vec![ChatMessage {
+            id: "legacy-1".to_string(),
+            speaker: Some("2026年12月15日".to_string()),
+            timestamp: Some("14:22".to_string()),
+            content: "第一条消息\n\n·一夕🐳".to_string(),
+            selected: true,
+            is_noise: false,
+        }];
+        store.save_batch(&legacy).unwrap();
+
+        let repaired = store.get_batch(&legacy.id).unwrap();
+        assert_eq!(repaired.messages.len(), 2);
+        assert_eq!(repaired.messages[0].speaker.as_deref(), Some("悟鸣"));
+        assert_eq!(
+            repaired.messages[0].timestamp.as_deref(),
+            Some("2026年12月15日 14:22")
+        );
+        assert_eq!(repaired.messages[1].speaker.as_deref(), Some("一夕🐳"));
+        assert_eq!(
+            repaired.messages[1].timestamp.as_deref(),
+            Some("2026年12月15日 14:23")
+        );
+        assert!(!repaired
+            .redaction_map
+            .iter()
+            .any(|e| e.original.contains("2026年12月15日")));
+    }
 }
