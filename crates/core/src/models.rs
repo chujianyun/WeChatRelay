@@ -108,7 +108,7 @@ impl Default for AppSettings {
             auto_copy_markdown: true,
             auto_redact_on_import: false,
             auto_ocr_images: false,
-            popup_on_import: true,
+            popup_on_import: false,
             default_format: OutputFormat::Markdown,
             redact_speakers: true,
             custom_redact_terms: Vec::new(),

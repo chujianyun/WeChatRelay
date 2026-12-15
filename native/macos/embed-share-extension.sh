@@ -26,8 +26,10 @@ swiftc \
   -application-extension \
   -Xlinker -e -Xlinker _NSExtensionMain \
   -framework AppKit \
+  -lcompression \
   -framework Foundation \
   -framework UniformTypeIdentifiers \
+  "$EXT_SRC/ZipExtractor.swift" \
   "$EXT_SRC/ShareViewController.swift" \
   -o "$APPEX_DIR/Contents/MacOS/WeChatRelayShareExtension"
 
