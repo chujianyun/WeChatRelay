@@ -8,6 +8,7 @@ import {
   Copy,
   Eye,
   FileText,
+  HelpCircle,
   RefreshCw,
   RotateCcw,
   Shield,
@@ -24,6 +25,8 @@ import type {
   SkillInstallReport,
   UpdateCheckResult,
 } from "./types";
+import { FeedbackModal, captureCurrentScreen } from "./FeedbackModal";
+import pkgJson from "../package.json";
 
 const PROMPT_PRESETS = [
   { label: "无前缀", value: "" },
@@ -56,6 +59,21 @@ export default function App() {
   const [copiedFlag, setCopiedFlag] = useState(false);
   const [updateInfo, setUpdateInfo] = useState<UpdateCheckResult | null>(null);
   const [checkingUpdate, setCheckingUpdate] = useState(false);
+  const [feedbackOpen, setFeedbackOpen] = useState(false);
+  const [feedbackShots, setFeedbackShots] = useState<string[]>([]);
+  const [capturingFeedback, setCapturingFeedback] = useState(false);
+
+  const handleOpenFeedback = async () => {
+    if (capturingFeedback) return;
+    setCapturingFeedback(true);
+    try {
+      const shot = await captureCurrentScreen();
+      setFeedbackShots(shot ? [shot] : []);
+    } finally {
+      setCapturingFeedback(false);
+      setFeedbackOpen(true);
+    }
+  };
 
   const refreshList = async (selectId?: string) => {
     const list = await invoke<BatchSummary[]>("list_batches", { limit: 30 });
@@ -381,6 +399,15 @@ export default function App() {
                 <Trash2 size={14} />
               </button>
             )}
+            <button
+              className="btn"
+              onClick={() => void handleOpenFeedback()}
+              disabled={capturingFeedback}
+              title="问题反馈（自动截取当前界面）"
+              aria-label="问题反馈"
+            >
+              <HelpCircle size={14} />
+            </button>
           </div>
         </div>
 
@@ -526,6 +553,22 @@ export default function App() {
           </div>
         )}
       </main>
+
+      <FeedbackModal
+        open={feedbackOpen}
+        siteId="relay"
+        appVersion={pkgJson.version}
+        initialScreenshots={feedbackShots}
+        meta={{
+          format,
+          batchesCount: batches.length,
+          hasActiveBatch: Boolean(activeBatch),
+        }}
+        onClose={() => setFeedbackOpen(false)}
+        onSubmitted={(id) =>
+          setStatusMsg(id ? `感谢反馈！已收到（编号 #${id}）` : "感谢反馈，我们已收到！")
+        }
+      />
     </div>
   );
 }
