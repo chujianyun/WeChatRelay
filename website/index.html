@@ -9,6 +9,57 @@
       content="微信多选聊天一键转发到 WeChatRelay：不弹多余界面，自动整理为标准 Markdown 写入剪贴板，支持本地隐私脱敏还原、系统原生离线 OCR 与自动安装 Agent Skill。支持 macOS（M 系列 / Intel）与 Windows。"
     />
     <link rel="canonical" href="https://relay.wumingai.xyz/" />
+    <meta property="og:type" content="website" />
+    <meta property="og:url" content="https://relay.wumingai.xyz/" />
+    <meta property="og:title" content="WeChatRelay — 微信聊天一键转发给 AI 的本地工作台" />
+    <meta
+      property="og:description"
+      content="微信里多选聊天，转发到 WeChatRelay，自动整理好并复制，切到任意 AI 直接粘贴。免费开源，完全在本机运行，支持 macOS 与 Windows。"
+    />
+    <meta property="og:image" content="https://relay.wumingai.xyz/icon.png" />
+    <script type="application/ld+json">
+      {
+        "@context": "https://schema.org",
+        "@graph": [
+          {
+            "@type": "SoftwareApplication",
+            "name": "WeChatRelay",
+            "description": "把微信里多选转发的聊天自动整理成 Markdown 并复制到剪贴板，方便直接交给 AI 的本地工具。",
+            "applicationCategory": "UtilitiesApplication",
+            "operatingSystem": "macOS, Windows",
+            "offers": {
+              "@type": "Offer",
+              "price": "0",
+              "priceCurrency": "CNY"
+            },
+            "url": "https://relay.wumingai.xyz/",
+            "image": "https://relay.wumingai.xyz/icon.png",
+            "downloadUrl": "https://relay.wumingai.xyz/#downloads"
+          },
+          {
+            "@type": "FAQPage",
+            "mainEntity": [
+              {
+                "@type": "Question",
+                "name": "聊天记录会上传到任何服务器吗？",
+                "acceptedAnswer": {
+                  "@type": "Answer",
+                  "text": "完全不会。所有解压、Markdown 整理、隐私脱敏、图片 OCR 都在你本机离线完成，无账号登录、无云端同步。"
+                }
+              },
+              {
+                "@type": "Question",
+                "name": "为什么转发完没有弹出主界面？我要脱敏怎么办？",
+                "acceptedAnswer": {
+                  "@type": "Answer",
+                  "text": "为了不打断你的思路，默认自动复制 Markdown，轻提示约 3.6 秒后自动消失。需要脱敏时，在轻提示上点「打开工作台（脱敏）」，或随时从应用列表打开 WeChatRelay 即可。"
+                }
+              }
+            ]
+          }
+        ]
+      }
+    </script>
     <meta name="color-scheme" content="light dark" />
     <meta name="theme-color" content="#fafafa" />
     <script>

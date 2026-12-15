@@ -34,7 +34,7 @@ if [[ "$DRY_RUN" -eq 0 && -z "${REMOTE_HOST//[[:space:]]/}" ]]; then
   exit 1
 fi
 
-for f in index.html styles.css docs.css app.js releases.json icon.png tool-redaction.png tool-wpaste.png wechat-qr.jpg official-account-qr.jpg docs/index.html releases/index.html; do
+for f in index.html styles.css docs.css app.js releases.json icon.png tool-redaction.png tool-wpaste.png wechat-qr.jpg official-account-qr.jpg docs/index.html releases/index.html robots.txt sitemap.xml llms.txt; do
   if [[ ! -f "$WEBSITE_DIR/$f" ]]; then
     echo "ERROR: Missing required website file: $WEBSITE_DIR/$f" >&2
     exit 1
@@ -133,6 +133,12 @@ server {
         proxy_set_header X-Real-IP \$wr_client_ip;
         proxy_set_header X-Forwarded-Proto \$wr_forwarded_proto;
         add_header X-Robots-Tag \"noindex, nofollow\" always;
+    }
+
+    # 给搜索引擎和 AI 读取的文件：声明 UTF-8 防止中文乱码，文件缺失时返回 404 而不是首页
+    location ~ ^/(robots\.txt|sitemap\.xml|llms\.txt)\$ {
+        charset utf-8;
+        try_files \$uri =404;
     }
 
     location / {
