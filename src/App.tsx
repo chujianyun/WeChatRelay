@@ -565,8 +565,12 @@ export default function App() {
           hasActiveBatch: Boolean(activeBatch),
         }}
         onClose={() => setFeedbackOpen(false)}
-        onSubmitted={(id) =>
-          setStatusMsg(id ? `感谢反馈！已收到（编号 #${id}）` : "感谢反馈，我们已收到！")
+        onSubmitted={(id, savedContact) =>
+          setStatusMsg(
+            `${id ? `感谢反馈！已收到（编号 #${id}）` : "感谢反馈，我们已收到！"}${
+              savedContact ? "，联系方式已记住，下次无需重复填写" : ""
+            }`
+          )
         }
       />
     </div>

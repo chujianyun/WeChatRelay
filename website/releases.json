@@ -1,8 +1,8 @@
 {
-  "version": "0.1.3",
+  "version": "0.1.4",
   "releasedAt": "2026-12-15",
-  "releaseUrl": "https://relay.wumingai.xyz/releases/#v0.1.3",
-  "notes": "右上角新增「问题反馈」入口，点击自动截取当前界面并支持附加最多 3 张截图一键提交",
+  "releaseUrl": "https://relay.wumingai.xyz/releases/#v0.1.4",
+  "notes": "问题反馈支持自动记住上次填写的联系方式并提供填写提示与上报反馈",
   "artifacts": [
     {
       "id": "macos-arm64",
@@ -10,10 +10,10 @@
       "label": "macOS · Apple 芯片（M1 / M2 / M3 / M4）",
       "subtitle": "Apple Silicon (arm64)",
       "format": "DMG",
-      "filename": "WeChatRelay_0.1.3_aarch64.dmg",
-      "url": "https://mingmingruyue-hz.oss-cn-hangzhou.aliyuncs.com/2025/WeChatRelay_0.1.3_aarch64.dmg",
+      "filename": "WeChatRelay_0.1.4_aarch64.dmg",
+      "url": "https://mingmingruyue-hz.oss-cn-hangzhou.aliyuncs.com/2025/WeChatRelay_0.1.4_aarch64.dmg",
       "sizeText": "10 MB",
-      "sha256": "14224aa53a0cbb004b120c093a579017f2ee600db4fc3e3897a245e50516e57a"
+      "sha256": "b47fa9af80d7eaf75052eb0cf3e8f7311b390446a6997a043ca89e33a40487b7"
     },
     {
       "id": "macos-x86_64",
@@ -21,10 +21,10 @@
       "label": "macOS · Intel 芯片",
       "subtitle": "Intel (x86_64)",
       "format": "DMG",
-      "filename": "WeChatRelay_0.1.3_x64.dmg",
-      "url": "https://mingmingruyue-hz.oss-cn-hangzhou.aliyuncs.com/2025/WeChatRelay_0.1.3_x64.dmg",
+      "filename": "WeChatRelay_0.1.4_x64.dmg",
+      "url": "https://mingmingruyue-hz.oss-cn-hangzhou.aliyuncs.com/2025/WeChatRelay_0.1.4_x64.dmg",
       "sizeText": "11 MB",
-      "sha256": "7ba743e473a31f0293bdaa268a6a5becd597b65e745bd1091ce171cfe0d7dbac"
+      "sha256": "876b1739693532797bf61f4209edbb30ccf34f2669b82c4be18a72be5dd25140"
     },
     {
       "id": "windows-x64",
@@ -32,8 +32,8 @@
       "label": "Windows · 64 位主力版",
       "subtitle": "Windows x64",
       "format": "EXE",
-      "filename": "WeChatRelay_0.1.3_x64-setup.exe",
-      "url": "https://github.com/chujianyun/WeChatRelay/releases/tag/v0.1.3",
+      "filename": "WeChatRelay_0.1.4_x64-setup.exe",
+      "url": "https://github.com/chujianyun/WeChatRelay/releases/tag/v0.1.4",
       "sizeText": "--",
       "sha256": ""
     },
@@ -43,8 +43,8 @@
       "label": "Windows · ARM64 原生版",
       "subtitle": "Windows ARM64",
       "format": "EXE",
-      "filename": "WeChatRelay_0.1.3_arm64-setup.exe",
-      "url": "https://github.com/chujianyun/WeChatRelay/releases/tag/v0.1.3",
+      "filename": "WeChatRelay_0.1.4_arm64-setup.exe",
+      "url": "https://github.com/chujianyun/WeChatRelay/releases/tag/v0.1.4",
       "sizeText": "--",
       "sha256": ""
     }

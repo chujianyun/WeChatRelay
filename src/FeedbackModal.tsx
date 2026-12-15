@@ -2,7 +2,29 @@ import React, { useEffect, useRef, useState } from "react";
 import { domToJpeg } from "modern-screenshot";
 
 const FEEDBACK_ENDPOINT = "https://admin.wumingai.xyz/api/feedback";
+const CONTACT_STORAGE_KEY = "wuming_feedback_contact";
 const MAX_SCREENSHOTS = 3;
+
+function loadSavedContact(): string {
+  try {
+    return localStorage.getItem(CONTACT_STORAGE_KEY) || "";
+  } catch {
+    return "";
+  }
+}
+
+function saveContact(value: string) {
+  try {
+    const trimmed = value.trim();
+    if (trimmed) {
+      localStorage.setItem(CONTACT_STORAGE_KEY, trimmed);
+    } else {
+      localStorage.removeItem(CONTACT_STORAGE_KEY);
+    }
+  } catch {
+    // ignore storage failures
+  }
+}
 
 export interface FeedbackModalProps {
   open: boolean;
@@ -11,7 +33,7 @@ export interface FeedbackModalProps {
   initialScreenshots: string[];
   meta?: Record<string, unknown>;
   onClose: () => void;
-  onSubmitted?: (feedbackId?: number) => void;
+  onSubmitted?: (feedbackId?: number, savedContact?: boolean) => void;
 }
 
 export async function captureCurrentScreen(): Promise<string | null> {
@@ -103,6 +125,7 @@ export const FeedbackModal: React.FC<FeedbackModalProps> = ({
 }) => {
   const [content, setContent] = useState("");
   const [contact, setContact] = useState("");
+  const [hasSavedContact, setHasSavedContact] = useState(false);
   const [screenshots, setScreenshots] = useState<string[]>([]);
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState("");
@@ -113,8 +136,10 @@ export const FeedbackModal: React.FC<FeedbackModalProps> = ({
 
   useEffect(() => {
     if (open) {
+      const remembered = loadSavedContact();
       setContent("");
-      setContact("");
+      setContact(remembered);
+      setHasSavedContact(Boolean(remembered));
       setError("");
       setSubmitting(false);
       setZoomSrc(null);
@@ -178,6 +203,7 @@ export const FeedbackModal: React.FC<FeedbackModalProps> = ({
     setError("");
     try {
       const env = detectPlatformInfo();
+      const trimmedContact = contact.trim();
       const res = await fetch(FEEDBACK_ENDPOINT, {
         method: "POST",
         headers: {
@@ -187,7 +213,7 @@ export const FeedbackModal: React.FC<FeedbackModalProps> = ({
         body: JSON.stringify({
           site: siteId,
           content: trimmed,
-          contact: contact.trim(),
+          contact: trimmedContact,
           appVersion,
           osName: env.osName,
           osVersion: env.osVersion,
@@ -203,7 +229,10 @@ export const FeedbackModal: React.FC<FeedbackModalProps> = ({
       if (!res.ok) {
         throw new Error(data.error || `提交失败（HTTP ${res.status}）`);
       }
-      onSubmitted?.(data.id);
+      if (trimmedContact) {
+        saveContact(trimmedContact);
+      }
+      onSubmitted?.(data.id, Boolean(trimmedContact));
       onClose();
     } catch (err) {
       setError(err instanceof Error ? err.message : "网络异常，提交失败，请稍后重试");
@@ -321,26 +350,65 @@ export const FeedbackModal: React.FC<FeedbackModalProps> = ({
             }}
           />
 
-          <input
-            type="text"
-            value={contact}
-            onChange={(e) => setContact(e.target.value)}
-            placeholder="联系方式（选填，微信或邮箱，方便必要时跟进）"
-            maxLength={120}
-            style={{
-              width: "100%",
-              boxSizing: "border-box",
-              height: 36,
-              padding: "0 12px",
-              fontSize: 13,
-              color: "#111827",
-              background: "#f9fafb",
-              border: "1px solid #e5e7eb",
-              borderRadius: 8,
-              outline: "none",
-              fontFamily: "inherit",
-            }}
-          />
+          <div style={{ display: "flex", flexDirection: "column", gap: 5 }}>
+            <input
+              type="text"
+              value={contact}
+              onChange={(e) => setContact(e.target.value)}
+              placeholder="联系方式（选填，微信或邮箱，填一次后续自动记住）"
+              maxLength={120}
+              style={{
+                width: "100%",
+                boxSizing: "border-box",
+                height: 36,
+                padding: "0 12px",
+                fontSize: 13,
+                color: "#111827",
+                background: "#f9fafb",
+                border: "1px solid #e5e7eb",
+                borderRadius: 8,
+                outline: "none",
+                fontFamily: "inherit",
+              }}
+            />
+            <div
+              style={{
+                display: "flex",
+                alignItems: "center",
+                justifyContent: "space-between",
+                fontSize: 11.5,
+                color: "#6b7280",
+                paddingLeft: 2,
+              }}
+            >
+              <span>
+                {hasSavedContact && contact.trim()
+                  ? "已自动填入上次保存的联系方式，可直接修改或清空"
+                  : "选填：填写一次后本机将自动记住，下次反馈无需重复填写"}
+              </span>
+              {contact.trim() && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setContact("");
+                    setHasSavedContact(false);
+                    saveContact("");
+                  }}
+                  style={{
+                    border: "none",
+                    background: "transparent",
+                    color: "#6b7280",
+                    fontSize: 11.5,
+                    cursor: "pointer",
+                    padding: "0 2px",
+                    textDecoration: "underline",
+                  }}
+                >
+                  清空
+                </button>
+              )}
+            </div>
+          </div>
 
           <div>
             <div style={{ fontSize: 13, fontWeight: 500, color: "#374151", marginBottom: 8 }}>
