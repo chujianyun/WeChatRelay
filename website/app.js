@@ -139,21 +139,26 @@
   const labels = {
     "mac-arm64": {
       cta: "下载 macOS Apple 芯片版 (.dmg)",
-      note: "已识别当前设备：macOS Apple Silicon（M 系列）· 同步提供 Intel Mac 与 Windows 版",
+      note: "已识别当前设备：macOS Apple Silicon（M 系列）· 同步提供 Intel Mac 版",
     },
     "mac-intel": {
       cta: "下载 macOS Intel 芯片版 (.dmg)",
-      note: "已识别当前设备：macOS Intel 芯片 · 同步提供 Apple Silicon 与 Windows 版",
+      note: "已识别当前设备：macOS Intel 芯片 · 同步提供 Apple Silicon 版",
     },
     "win-x64": {
-      cta: "下载 Windows 64 位主力版 (.exe)",
-      note: "已识别当前设备：Windows x64 · 同步提供 Windows ARM64 与 macOS 版",
+      cta: "查看可用版本",
+      note: "Windows 版暂未提供，目前可下载 macOS 版",
     },
     "win-arm64": {
-      cta: "下载 Windows ARM64 原生版",
-      note: "已识别当前设备：Windows ARM64 · 同步提供 Windows x64 与 macOS 版",
+      cta: "查看可用版本",
+      note: "Windows 版暂未提供，目前可下载 macOS 版",
     },
   };
+
+  // 清单里有校验值，说明安装包已真正发布；没有则页面保持「暂未提供」
+  function isReleased(art) {
+    return Boolean(art && art.url && art.sha256);
+  }
 
   async function hydrateDownloads(platformKey) {
     try {
@@ -184,18 +189,29 @@
         const art = byKey.get(key);
         const btn = card.querySelector(".dl-btn");
         const meta = card.querySelector(".dl-meta");
-        if (art && btn) {
+        if (!isReleased(art)) return;
+        if (btn) {
           btn.href = toTrackedDownloadUrl(version, art.filename, art.url);
+          if (btn.classList.contains("is-disabled")) {
+            btn.classList.remove("is-disabled");
+            btn.removeAttribute("aria-disabled");
+            btn.textContent = btn.dataset.label;
+          }
         }
-        if (art && meta) {
+        if (meta) {
           const sizePart = art.sizeText && art.sizeText !== "--" ? ` · ${art.sizeText}` : "";
           meta.textContent = `${vLabel} · ${art.format || ""}${sizePart}`;
         }
       });
 
-      if (platformKey && byKey.has(platformKey)) {
+      if (platformKey && isReleased(byKey.get(platformKey))) {
         const art = byKey.get(platformKey);
         const primaryBtn = document.getElementById("hero-primary-download");
+        if (platformKey.startsWith("win-")) {
+          const primaryNote = document.getElementById("hero-platform-note");
+          if (primaryBtn) primaryBtn.textContent = "下载 Windows 版 (.exe)";
+          if (primaryNote) primaryNote.textContent = "已识别当前设备：Windows";
+        }
         if (primaryBtn && !isLocalPreview()) {
           primaryBtn.href = toTrackedDownloadUrl(version, art.filename, art.url);
         }

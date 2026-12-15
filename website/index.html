@@ -6,7 +6,7 @@
     <title>WeChatRelay — 微信聊天一键转发给 AI 的本地工作台</title>
     <meta
       name="description"
-      content="微信多选聊天一键转发到 WeChatRelay：不弹多余界面，自动整理为标准 Markdown 写入剪贴板，支持本地隐私脱敏还原、系统原生离线 OCR 与自动安装 Agent Skill。支持 macOS（M 系列 / Intel）与 Windows。"
+      content="微信多选聊天一键转发到 WeChatRelay：不弹多余界面，自动整理为标准 Markdown 写入剪贴板，支持本地隐私脱敏还原、系统原生离线 OCR 与自动安装 Agent Skill。支持 macOS（M 系列 / Intel），Windows 版暂未提供。"
     />
     <link rel="canonical" href="https://relay.wumingai.xyz/" />
     <meta property="og:type" content="website" />
@@ -14,7 +14,7 @@
     <meta property="og:title" content="WeChatRelay — 微信聊天一键转发给 AI 的本地工作台" />
     <meta
       property="og:description"
-      content="微信里多选聊天，转发到 WeChatRelay，自动整理好并复制，切到任意 AI 直接粘贴。免费开源，完全在本机运行，支持 macOS 与 Windows。"
+      content="微信里多选聊天，转发到 WeChatRelay，自动整理好并复制，切到任意 AI 直接粘贴。免费开源，完全在本机运行，支持 macOS。"
     />
     <meta property="og:image" content="https://relay.wumingai.xyz/icon.png" />
     <script type="application/ld+json">
@@ -26,7 +26,7 @@
             "name": "WeChatRelay",
             "description": "把微信里多选转发的聊天自动整理成 Markdown 并复制到剪贴板，方便直接交给 AI 的本地工具。",
             "applicationCategory": "UtilitiesApplication",
-            "operatingSystem": "macOS, Windows",
+            "operatingSystem": "macOS",
             "offers": {
               "@type": "Offer",
               "price": "0",
@@ -142,7 +142,7 @@
           >
             悟鸣官网
           </a>
-          <a class="btn btn-primary btn-sm" href="#downloads">下载 <span id="nav-version" translate="no">v0.1.1</span></a>
+          <a class="btn btn-primary btn-sm" href="#downloads">下载 <span id="nav-version" data-release="version" translate="no">v0.1.4</span></a>
         </div>
       </div>
     </nav>
@@ -169,7 +169,7 @@
             </a>
           </div>
           <div class="hero-meta" id="hero-platform-note">
-            支持 macOS（Apple Silicon M 系列 / Intel）与 Windows（x64 / ARM64）· 完全本地离线运行
+            支持 macOS（Apple Silicon M 系列 / Intel）· Windows 版暂未提供 · 完全本地离线运行
           </div>
 
           <div class="flow-showcase" id="flow">
@@ -244,7 +244,7 @@
               <span class="card-tag">离线免费</span>
               <h3>系统原生图片文字 OCR</h3>
               <p>
-                直接调用 macOS Vision 与 Windows WinRT 原生离线 OCR，把聊天截图里的文字内嵌进 Markdown，纯文本 AI 也能看懂图。
+                直接调用 macOS 自带的离线文字识别，把聊天截图里的文字内嵌进 Markdown，纯文本 AI 也能看懂图。
               </p>
             </div>
 
@@ -265,10 +265,10 @@
             </div>
 
             <div class="card">
-              <span class="card-tag">轻量跨平台</span>
-              <h3>macOS + Windows 双端支持</h3>
+              <span class="card-tag">轻量小巧</span>
+              <h3>安装包小，Mac 都能用</h3>
               <p>
-                基于 Rust + Tauri 2 构建，安装包仅几 MB；macOS 区分 M 系列与 Intel，Windows 主力 x64 并预留 ARM64 原生支持。
+                基于 Rust + Tauri 2 构建，安装包约 10 MB；M 系列与 Intel 各有安装包，Windows 版暂未提供。
               </p>
             </div>
           </div>
@@ -339,13 +339,13 @@
           <div class="dl-section-head">
             <h2>选择你的电脑系统</h2>
             <div class="dl-version-bar">
-              <span class="dl-version-pill" id="release-version-pill" translate="no">当前版本 v0.1.1</span>
-              <span class="dl-release-date" id="release-date">2026-12-15</span>
+              <span class="dl-version-pill" id="release-version-pill" translate="no">当前版本 <span data-release="version">v0.1.4</span></span>
+              <span class="dl-release-date" id="release-date" data-release="date">2026-12-15</span>
               <a class="dl-changelog-link" href="./releases/">查看版本记录 →</a>
             </div>
           </div>
           <p class="sub">
-            所有版本均开源免费、无账号登录、完全本地运行。macOS 请按芯片选择 Apple Silicon（M 系列）或 Intel 版本；Windows 绝大多数电脑直接选 x64 即可。
+            所有版本均开源免费、无账号登录、完全本地运行。请按芯片选择 Apple Silicon（M 系列）或 Intel 版本；Windows 安装包暂未提供。
           </p>
 
           <div class="download-grid">
@@ -369,7 +369,7 @@
                 >
                   下载 Apple Silicon 版 (.dmg)
                 </a>
-                <span class="dl-meta" data-meta="mac-arm64" translate="no">v0.1.1 · DMG</span>
+                <span class="dl-meta" data-meta="mac-arm64" translate="no"><span data-release="version">v0.1.4</span> · DMG</span>
               </div>
             </div>
 
@@ -393,7 +393,7 @@
                 >
                   下载 Intel Mac 版 (.dmg)
                 </a>
-                <span class="dl-meta" data-meta="mac-intel" translate="no">v0.1.1 · DMG</span>
+                <span class="dl-meta" data-meta="mac-intel" translate="no"><span data-release="version">v0.1.4</span> · DMG</span>
               </div>
             </div>
 
@@ -409,15 +409,8 @@
                 <p class="dl-note">覆盖 95%+ Windows 10/11 电脑，支持 Sparse MSIX 接入微信 4.1+ 与拖拽导入。</p>
               </div>
               <div class="dl-card-foot">
-                <a
-                  class="btn btn-sm dl-btn"
-                  href="https://github.com/chujianyun/WeChatRelay/releases/latest"
-                  target="_blank"
-                  rel="noopener noreferrer"
-                >
-                  下载 Windows x64 版 (.exe)
-                </a>
-                <span class="dl-meta" data-meta="win-x64" translate="no">v0.1.1 · EXE</span>
+                <a class="btn btn-sm dl-btn is-disabled" aria-disabled="true" data-label="下载 Windows x64 版 (.exe)">暂未提供</a>
+                <span class="dl-meta" data-meta="win-x64" translate="no">EXE</span>
               </div>
             </div>
 
@@ -433,15 +426,8 @@
                 <p class="dl-note">适用于高通骁龙 X 等 Windows ARM 笔记本，原生性能运行。</p>
               </div>
               <div class="dl-card-foot">
-                <a
-                  class="btn btn-sm dl-btn"
-                  href="https://github.com/chujianyun/WeChatRelay/releases/latest"
-                  target="_blank"
-                  rel="noopener noreferrer"
-                >
-                  下载 Windows ARM64 版
-                </a>
-                <span class="dl-meta" data-meta="win-arm64" translate="no">v0.1.1 · EXE</span>
+                <a class="btn btn-sm dl-btn is-disabled" aria-disabled="true" data-label="下载 Windows ARM64 版 (.exe)">暂未提供</a>
+                <span class="dl-meta" data-meta="win-arm64" translate="no">EXE</span>
               </div>
             </div>
           </div>

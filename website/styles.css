@@ -173,6 +173,13 @@ a {
   border-radius: 8px;
 }
 
+.btn.is-disabled {
+  background: transparent;
+  border-color: var(--border);
+  color: var(--muted);
+  pointer-events: none;
+}
+
 /* Hero */
 .hero {
   padding: 76px 0 56px;
