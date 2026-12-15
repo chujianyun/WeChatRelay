@@ -435,6 +435,22 @@ section.block .sub {
   font-size: 16px;
 }
 
+.dl-badges {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  flex-shrink: 0;
+}
+
+.dl-rec-badge {
+  font-size: 11px;
+  font-weight: 600;
+  padding: 2px 8px;
+  border-radius: 999px;
+  background: var(--accent-soft);
+  color: var(--accent);
+}
+
 .dl-arch {
   font-size: 11.5px;
   font-family: ui-monospace, monospace;

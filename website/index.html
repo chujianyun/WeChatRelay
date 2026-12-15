@@ -236,17 +236,20 @@
           </p>
 
           <div class="download-grid">
-            <div class="dl-card recommended">
+            <div class="dl-card" data-platform="mac-arm64">
               <div>
                 <div class="dl-head">
                   <h3>macOS · Apple 芯片（M1 / M2 / M3 / M4）</h3>
-                  <span class="dl-arch">arm64</span>
+                  <div class="dl-badges">
+                    <span class="dl-rec-badge" hidden>当前系统推荐</span>
+                    <span class="dl-arch" translate="no">arm64</span>
+                  </div>
                 </div>
                 <p class="dl-note">原生编译，内嵌 Share Extension、Apple Vision 离线 OCR 与 CLI。</p>
               </div>
               <div>
                 <a
-                  class="btn btn-primary btn-sm"
+                  class="btn btn-sm dl-btn"
                   href="https://github.com/chujianyun/WeChatRelay/releases/latest"
                   target="_blank"
                   rel="noopener noreferrer"
@@ -256,17 +259,20 @@
               </div>
             </div>
 
-            <div class="dl-card">
+            <div class="dl-card" data-platform="mac-intel">
               <div>
                 <div class="dl-head">
                   <h3>macOS · Intel 芯片</h3>
-                  <span class="dl-arch">x86_64</span>
+                  <div class="dl-badges">
+                    <span class="dl-rec-badge" hidden>当前系统推荐</span>
+                    <span class="dl-arch" translate="no">x86_64</span>
+                  </div>
                 </div>
                 <p class="dl-note">面向 Intel 处理器 Mac，同样内嵌 Share Extension 与离线 OCR。</p>
               </div>
               <div>
                 <a
-                  class="btn btn-sm"
+                  class="btn btn-sm dl-btn"
                   href="https://github.com/chujianyun/WeChatRelay/releases/latest"
                   target="_blank"
                   rel="noopener noreferrer"
@@ -276,17 +282,20 @@
               </div>
             </div>
 
-            <div class="dl-card recommended">
+            <div class="dl-card" data-platform="win-x64">
               <div>
                 <div class="dl-head">
                   <h3>Windows · 64 位主力版</h3>
-                  <span class="dl-arch">x64</span>
+                  <div class="dl-badges">
+                    <span class="dl-rec-badge" hidden>当前系统推荐</span>
+                    <span class="dl-arch" translate="no">x64</span>
+                  </div>
                 </div>
                 <p class="dl-note">覆盖 95%+ Windows 10/11 电脑，支持 Sparse MSIX 接入微信 4.1+ 与拖拽导入。</p>
               </div>
               <div>
                 <a
-                  class="btn btn-primary btn-sm"
+                  class="btn btn-sm dl-btn"
                   href="https://github.com/chujianyun/WeChatRelay/releases/latest"
                   target="_blank"
                   rel="noopener noreferrer"
@@ -296,17 +305,20 @@
               </div>
             </div>
 
-            <div class="dl-card">
+            <div class="dl-card" data-platform="win-arm64">
               <div>
                 <div class="dl-head">
                   <h3>Windows · ARM64 原生版</h3>
-                  <span class="dl-arch">arm64</span>
+                  <div class="dl-badges">
+                    <span class="dl-rec-badge" hidden>当前系统推荐</span>
+                    <span class="dl-arch" translate="no">arm64</span>
+                  </div>
                 </div>
                 <p class="dl-note">适用于高通骁龙 X 等 Windows ARM 笔记本，原生性能运行。</p>
               </div>
               <div>
                 <a
-                  class="btn btn-sm"
+                  class="btn btn-sm dl-btn"
                   href="https://github.com/chujianyun/WeChatRelay/releases/latest"
                   target="_blank"
                   rel="noopener noreferrer"
