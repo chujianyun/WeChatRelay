@@ -8,7 +8,12 @@ set -euo pipefail
 #   ./scripts/build-macos.sh all
 
 ARCH_ARG="${1:-all}"
-SIGN_IDENTITY="${MACOS_SIGN_IDENTITY:--}"
+if [[ -n "${MACOS_SIGN_IDENTITY:-}" ]]; then
+  SIGN_IDENTITY="$MACOS_SIGN_IDENTITY"
+else
+  DETECTED_ID="$(security find-identity -v -p codesigning 2>/dev/null | awk -F'"' '/Apple Development|Developer ID Application/{print $2; exit}')"
+  SIGN_IDENTITY="${DETECTED_ID:--}"
+fi
 ROOT_DIR="$(cd "$(dirname "$0")/.." && pwd)"
 cd "$ROOT_DIR"
 

@@ -47,6 +47,9 @@ codesign --force --sign "$SIGN_IDENTITY" \
   "$APPEX_DIR"
 
 codesign --force --sign "$SIGN_IDENTITY" "$APP_BUNDLE/Contents/MacOS/wechat-relay-vision-ocr"
-codesign --force --deep --sign "$SIGN_IDENTITY" "$APP_BUNDLE"
+if [[ -f "$APP_BUNDLE/Contents/MacOS/wechat-relay" ]]; then
+  codesign --force --sign "$SIGN_IDENTITY" "$APP_BUNDLE/Contents/MacOS/wechat-relay"
+fi
+codesign --force --sign "$SIGN_IDENTITY" "$APP_BUNDLE"
 
 echo "[WeChatRelay] Embedded ShareExtension + Vision OCR into $APP_BUNDLE ($ARCH)"

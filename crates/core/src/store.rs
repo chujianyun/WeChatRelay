@@ -350,25 +350,46 @@ impl RelayStore {
         Ok(restore_redacted_text(text, &batch.redaction_map))
     }
 
-    /// Scans the shared `inbox/` folder for files dropped by macOS ShareExtension or Windows ShareTarget.
+    /// Scans the shared `inbox/` folder (and macOS sandboxed ShareExtension container inbox)
+    /// for files dropped by macOS ShareExtension or Windows ShareTarget.
     pub fn consume_inbox(&self, sync_clipboard: bool) -> Result<Vec<ImportOutcome>> {
         let mut outcomes = Vec::new();
-        let inbox = self.inbox_dir();
-        if !inbox.exists() {
-            return Ok(outcomes);
+        let mut inbox_dirs = vec![self.inbox_dir()];
+
+        #[cfg(target_os = "macos")]
+        if let Some(home) = dirs::home_dir() {
+            let ext_inbox = home
+                .join("Library")
+                .join("Containers")
+                .join("xyz.wumingai.wechatrelay.ShareExtension")
+                .join("Data")
+                .join("Library")
+                .join("Application Support")
+                .join("WeChatRelay")
+                .join("inbox");
+            inbox_dirs.push(ext_inbox);
         }
 
-        let mut pending: Vec<PathBuf> = fs::read_dir(&inbox)?
-            .filter_map(|e| e.ok().map(|e| e.path()))
-            .filter(|p| {
-                p.is_file()
-                    && !p
-                        .file_name()
-                        .and_then(|n| n.to_str())
-                        .map(|n| n.starts_with('.'))
-                        .unwrap_or(false)
-            })
-            .collect();
+        let mut pending: Vec<PathBuf> = Vec::new();
+        for inbox in inbox_dirs {
+            if !inbox.exists() {
+                continue;
+            }
+            if let Ok(entries) = fs::read_dir(&inbox) {
+                for e in entries.flatten() {
+                    let p = e.path();
+                    if p.is_file()
+                        && !p
+                            .file_name()
+                            .and_then(|n| n.to_str())
+                            .map(|n| n.starts_with('.'))
+                            .unwrap_or(false)
+                    {
+                        pending.push(p);
+                    }
+                }
+            }
+        }
         pending.sort();
 
         for path in pending {
