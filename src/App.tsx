@@ -77,6 +77,7 @@ export default function App() {
 
   const [copiedFlag, setCopiedFlag] = useState(false);
   const [updateInfo, setUpdateInfo] = useState<UpdateCheckResult | null>(null);
+  const [updateBannerDismissed, setUpdateBannerDismissed] = useState(false);
   const [checkingUpdate, setCheckingUpdate] = useState(false);
   const [feedbackOpen, setFeedbackOpen] = useState(false);
 
@@ -164,6 +165,14 @@ export default function App() {
     });
     void refreshList();
     void refreshCliStatus();
+    void invoke<UpdateCheckResult>("check_update")
+      .then((res) => {
+        setUpdateInfo(res);
+        if (res.has_update) {
+          setUpdateBannerDismissed(false);
+        }
+      })
+      .catch(() => {});
 
     const unlistenImport = listen<ImportOutcome>("inbox-imported", (event) => {
       const outcome = event.payload;
@@ -179,8 +188,9 @@ export default function App() {
     });
 
     const unlistenUpdate = listen<UpdateCheckResult>("update-available", (event) => {
+      setUpdateInfo(event.payload);
       if (event.payload.has_update) {
-        setUpdateInfo(event.payload);
+        setUpdateBannerDismissed(false);
       }
     });
 
@@ -460,11 +470,11 @@ export default function App() {
     setStatusMsg("正在检查新版本…");
     try {
       const res = await invoke<UpdateCheckResult>("check_update");
+      setUpdateInfo(res);
       if (res.has_update) {
-        setUpdateInfo(res);
+        setUpdateBannerDismissed(false);
         setStatusMsg(`发现新版本 v${res.latest_version}（当前 v${res.current_version}）`);
       } else {
-        setUpdateInfo(null);
         setStatusMsg(`当前已是最新版本 v${res.current_version}`);
       }
     } catch (e) {
@@ -610,17 +620,24 @@ export default function App() {
             <span className="brand-dot" />
             WeChatRelay
           </div>
-          <div style={{ display: "flex", gap: 5 }}>
-            <button
-              className="btn btn-sm"
-              onClick={() => void handleCheckUpdate()}
-              disabled={checkingUpdate}
-              title="检查软件更新"
-            >
-              <ArrowUpCircle size={13} />
-              {checkingUpdate ? "检查中" : "更新"}
-            </button>
-          </div>
+          {updateInfo?.has_update && (
+            <div style={{ display: "flex", gap: 5 }}>
+              <button
+                className="btn btn-sm btn-primary"
+                onClick={() => {
+                  if (updateBannerDismissed) {
+                    setUpdateBannerDismissed(false);
+                  } else {
+                    void handleOpenExternal(updateInfo.download_url);
+                  }
+                }}
+                title={`发现新版本 v${updateInfo.latest_version}，点击下载更新`}
+              >
+                <ArrowUpCircle size={13} />
+                更新
+              </button>
+            </div>
+          )}
         </div>
 
         <div className="sidebar-actions">
@@ -761,7 +778,7 @@ export default function App() {
           </div>
         </div>
 
-        {updateInfo?.has_update && (
+        {updateInfo?.has_update && !updateBannerDismissed && (
           <div className="update-banner">
             <div style={{ display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
               <ArrowUpCircle size={15} />
@@ -786,7 +803,7 @@ export default function App() {
               </button>
               <button
                 className="btn btn-icon btn-sm"
-                onClick={() => setUpdateInfo(null)}
+                onClick={() => setUpdateBannerDismissed(true)}
                 title="稍后提醒"
               >
                 <X size={13} />
@@ -1317,6 +1334,41 @@ export default function App() {
                       安装/更新 Skill
                     </button>
                   </div>
+                </div>
+              </div>
+
+              {/* 7. Software update */}
+              <div className="settings-item">
+                <div className="settings-row">
+                  <div>
+                    <div className="settings-label">软件更新</div>
+                    <div className="settings-desc">
+                      {updateInfo?.has_update
+                        ? `发现新版本 v${updateInfo.latest_version}（当前 v${updateInfo.current_version}）`
+                        : updateInfo
+                          ? `当前已是最新版本 v${updateInfo.current_version}`
+                          : "启动时会自动在后台检查新版本。"}
+                    </div>
+                  </div>
+                  <button
+                    type="button"
+                    className={`btn btn-sm ${updateInfo?.has_update ? "btn-primary" : ""}`}
+                    disabled={checkingUpdate}
+                    onClick={() => {
+                      if (updateInfo?.has_update) {
+                        void handleOpenExternal(updateInfo.download_url);
+                      } else {
+                        void handleCheckUpdate();
+                      }
+                    }}
+                  >
+                    <ArrowUpCircle size={12} />
+                    {checkingUpdate
+                      ? "检查中…"
+                      : updateInfo?.has_update
+                        ? `下载 v${updateInfo.latest_version}`
+                        : "检查更新"}
+                  </button>
                 </div>
               </div>
             </div>
