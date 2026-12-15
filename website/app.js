@@ -203,12 +203,12 @@
       note: "已识别当前设备：macOS Intel 芯片 · 同步提供 Apple Silicon 版 · 需微信 4.1+",
     },
     "win-x64": {
-      cta: "查看可用版本",
-      note: "Windows 版开发中，暂未发布 · 目前提供 macOS（Apple Silicon / Intel）版",
+      cta: "下载 Windows 64 位版 (.exe)",
+      note: "已识别当前设备：Windows 64 位 · 同步提供 Windows ARM64 与 macOS 版",
     },
     "win-arm64": {
-      cta: "查看可用版本",
-      note: "Windows 版开发中，暂未发布 · 目前提供 macOS（Apple Silicon / Intel）版",
+      cta: "下载 Windows ARM64 版 (.exe)",
+      note: "已识别当前设备：Windows ARM64 · 同步提供 Windows x64 与 macOS 版",
     },
   };
 
@@ -272,8 +272,8 @@
         const primaryBtn = document.getElementById("hero-primary-download");
         if (platformKey.startsWith("win-")) {
           const primaryNote = document.getElementById("hero-platform-note");
-          if (primaryBtn) primaryBtn.textContent = "下载 Windows 版 (.exe)";
-          if (primaryNote) primaryNote.textContent = "已识别当前设备：Windows";
+          if (primaryBtn && labels[platformKey]) primaryBtn.textContent = labels[platformKey].cta;
+          if (primaryNote && labels[platformKey]) primaryNote.textContent = labels[platformKey].note;
         }
         if (primaryBtn && !isLocalPreview()) {
           primaryBtn.href = toTrackedDownloadUrl(version, art.filename, art.url);

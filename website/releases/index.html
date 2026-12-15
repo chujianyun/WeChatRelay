@@ -93,7 +93,7 @@
           >
             悟鸣官网
           </a>
-          <a class="btn btn-primary btn-sm" href="../#downloads">下载 <span id="nav-version" data-release="version" translate="no">v0.1.4</span></a>
+          <a class="btn btn-primary btn-sm" href="../#downloads">下载 <span id="nav-version" data-release="version" translate="no">v0.1.5</span></a>
         </div>
       </div>
     </nav>
@@ -120,11 +120,39 @@
       </header>
 
       <div class="release-list">
-        <article class="release-entry is-latest" id="v0.1.4">
+        <article class="release-entry is-latest" id="v0.1.5">
+          <div class="release-top">
+            <div class="release-ver-wrap">
+              <h2 class="release-ver" translate="no">v0.1.5</h2>
+              <span class="release-tag-latest">最新版本</span>
+            </div>
+            <span class="release-date">2026-12-16</span>
+          </div>
+          <p class="release-summary">
+            正式发布 Windows 版本（x64 / ARM64），补齐内置 CLI 自动写入 PATH、右键「发送到 → WeChatRelay」快捷导入与 Windows WinRT 离线 OCR 优化。
+          </p>
+          <ul class="release-bullets">
+            <li><strong>正式提供 Windows 安装包</strong>：新增 Windows x64（4.1 MB）与 Windows ARM64 原生版（3.4 MB）NSIS 安装程序，简体中文界面、每用户安装无需管理员权限。</li>
+            <li><strong>Windows 原生快捷接入</strong>：启动自动注册右键「发送到 → WeChatRelay」，支持拖入微信导出压缩包/文本、命令行参数打开与剪贴板一键导入。</li>
+            <li><strong>内置 CLI 与离线 OCR 完善</strong>：随包内嵌 <code>wechat-relay.exe</code> 并在一键安装时自动写入用户级 PATH；修复 Windows WinRT OCR 中文 UTF-8 编码并消除子进程黑框闪烁。</li>
+          </ul>
+          <div class="release-links">
+            <a class="btn btn-primary btn-sm" href="../#downloads">前往下载</a>
+            <a
+              class="btn btn-sm"
+              href="https://github.com/chujianyun/WeChatRelay/releases/tag/v0.1.5"
+              target="_blank"
+              rel="noopener noreferrer"
+            >
+              在 GitHub 查看 v0.1.5 →
+            </a>
+          </div>
+        </article>
+
+        <article class="release-entry" id="v0.1.4">
           <div class="release-top">
             <div class="release-ver-wrap">
               <h2 class="release-ver" translate="no">v0.1.4</h2>
-              <span class="release-tag-latest">最新版本</span>
             </div>
             <span class="release-date">2026-12-15</span>
           </div>

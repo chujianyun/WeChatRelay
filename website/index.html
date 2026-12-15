@@ -6,7 +6,7 @@
     <title>WeChatRelay — 微信聊天一键转发，直接喂给任意 AI</title>
     <meta
       name="description"
-      content="在微信里多选聊天转发到 WeChatRelay：不弹多余窗口，自动整理成 Markdown 写入剪贴板，支持本机隐私脱敏与还原、离线图片 OCR、多批合并与自动安装 Agent Skill。支持 macOS（Apple Silicon / Intel）。"
+      content="在微信里多选聊天转发到 WeChatRelay：不弹多余窗口，自动整理成 Markdown 写入剪贴板，支持本机隐私脱敏与还原、离线图片 OCR、多批合并与自动安装 Agent Skill。支持 macOS（Apple Silicon / Intel）与 Windows（x64 / ARM64）。"
     />
     <link rel="canonical" href="https://relay.wumingai.xyz/" />
     <link rel="alternate" hreflang="zh-CN" href="https://relay.wumingai.xyz/" />
@@ -15,7 +15,7 @@
     <meta property="og:title" content="WeChatRelay — 微信聊天一键转发，直接喂给任意 AI" />
     <meta
       property="og:description"
-      content="微信里多选聊天转发到 WeChatRelay，自动整理好并复制，切到任意 AI 直接粘贴。免费开源，聊天只在本机处理，支持 macOS。"
+      content="微信里多选聊天转发到 WeChatRelay，自动整理好并复制，切到任意 AI 直接粘贴。免费开源，聊天只在本机处理，支持 macOS 与 Windows。"
     />
     <meta property="og:image" content="https://relay.wumingai.xyz/icon.png" />
     <script type="application/ld+json">
@@ -33,7 +33,7 @@
             "name": "WeChatRelay",
             "description": "把微信里多选转发的聊天自动整理成 Markdown 并复制到剪贴板，支持本机脱敏还原、离线 OCR、多批合并与 CLI/Skill 联动。",
             "applicationCategory": "UtilitiesApplication",
-            "operatingSystem": "macOS",
+            "operatingSystem": "macOS, Windows",
             "offers": {
               "@type": "Offer",
               "price": "0",
@@ -164,7 +164,7 @@
             悟鸣官网
           </a>
           <a class="btn btn-primary btn-sm" href="#downloads">
-            下载 <span id="nav-version" data-release="version" translate="no">v0.1.4</span>
+            下载 <span id="nav-version" data-release="version" translate="no">v0.1.5</span>
           </a>
         </div>
       </div>
@@ -196,7 +196,7 @@
               </a>
             </div>
             <div class="hero-meta" id="hero-platform-note">
-              免费 · 开源 · 约 10 MB · 支持 macOS（Apple Silicon / Intel）· 需微信 4.1+
+              免费 · 开源 · 支持 macOS（Apple Silicon / Intel）与 Windows（x64 / ARM64）· 需微信 4.1+
             </div>
           </div>
 
@@ -281,7 +281,7 @@
               <span class="card-tag">03 · 离线 OCR</span>
               <h3>系统原生识别截图文字</h3>
               <p>
-                直接调用 macOS Apple Vision 离线识别聊天截图中的文字并写进 Markdown，纯文本模型也能看懂截图内容。
+                直接调用 macOS Apple Vision / Windows WinRT 离线识别聊天截图中的文字并写进 Markdown，纯文本模型也能看懂截图内容。
               </p>
             </div>
 
@@ -315,7 +315,7 @@
             <ul class="boundary-list">
               <li>平时只偶尔复制两三句纯文字给 AI，系统自带复制粘贴已经足够顺手。</li>
               <li>不介意把包含人名、手机号、公司名和报价的原始聊天直接发给云端模型，不需要本机脱敏。</li>
-              <li>微信桌面端尚未升级到 4.1+，或当前主力电脑是 Windows（Windows 版开发中，暂未发布）。</li>
+              <li>微信桌面端尚未升级到 4.1+，且不希望通过导出文件或剪贴板导入。</li>
             </ul>
           </div>
         </div>
@@ -400,17 +400,17 @@
           <div class="section-head">
             <div>
               <p class="eyebrow">下载安装</p>
-              <h2>选择你的 Mac，<span>装好就能用。</span></h2>
+              <h2>选择你的系统，<span>装好就能用。</span></h2>
               <div class="dl-version-bar">
                 <span class="dl-version-pill" id="release-version-pill" translate="no">
-                  当前版本 <span data-release="version">v0.1.4</span>
+                  当前版本 <span data-release="version">v0.1.5</span>
                 </span>
-                <span class="dl-release-date" id="release-date" data-release="date">2026-12-15</span>
+                <span class="dl-release-date" id="release-date" data-release="date">2026-12-16</span>
                 <a class="dl-changelog-link" href="./releases/">版本记录</a>
               </div>
             </div>
             <p class="sub">
-              全部开源免费、无需登录账号，聊天记录只在你本机处理。安装后请先拖入「应用程序」并双击打开一次。
+              全部开源免费、无需登录账号，聊天记录只在你本机处理。macOS 安装后请拖入「应用程序」并双击打开一次；Windows 安装程序支持每用户直接安装，无需管理员权限。
             </p>
           </div>
 
@@ -426,7 +426,7 @@
               </div>
               <div class="dl-row-action">
                 <span class="dl-meta" data-meta="mac-arm64" translate="no">
-                  <span data-release="version">v0.1.4</span> · DMG · 10 MB
+                  <span data-release="version">v0.1.5</span> · DMG · 10 MB
                 </span>
                 <a
                   class="btn btn-sm dl-btn"
@@ -450,7 +450,7 @@
               </div>
               <div class="dl-row-action">
                 <span class="dl-meta" data-meta="mac-intel" translate="no">
-                  <span data-release="version">v0.1.4</span> · DMG · 11 MB
+                  <span data-release="version">v0.1.5</span> · DMG · 11 MB
                 </span>
                 <a
                   class="btn btn-sm dl-btn"
@@ -459,6 +459,54 @@
                   rel="noopener noreferrer"
                 >
                   下载 Intel Mac 版 (.dmg)
+                </a>
+              </div>
+            </div>
+
+            <div class="dl-row" data-platform="win-x64">
+              <div class="dl-row-main">
+                <div class="dl-head">
+                  <h3>Windows · 64 位主力版</h3>
+                  <span class="dl-rec-badge" hidden>当前设备推荐</span>
+                  <span class="dl-arch" translate="no">x64</span>
+                </div>
+                <p class="dl-note">覆盖 95%+ Windows 10/11 电脑，内置 CLI（自动写入 PATH）、WinRT 离线 OCR 与右键「发送到」。</p>
+              </div>
+              <div class="dl-row-action">
+                <span class="dl-meta" data-meta="win-x64" translate="no">
+                  <span data-release="version">v0.1.5</span> · EXE · 4.1 MB
+                </span>
+                <a
+                  class="btn btn-sm dl-btn"
+                  href="https://github.com/chujianyun/WeChatRelay/releases/latest"
+                  target="_blank"
+                  rel="noopener noreferrer"
+                >
+                  下载 Windows 64 位版 (.exe)
+                </a>
+              </div>
+            </div>
+
+            <div class="dl-row" data-platform="win-arm64">
+              <div class="dl-row-main">
+                <div class="dl-head">
+                  <h3>Windows · ARM64 原生版</h3>
+                  <span class="dl-rec-badge" hidden>当前设备推荐</span>
+                  <span class="dl-arch" translate="no">arm64</span>
+                </div>
+                <p class="dl-note">面向高通骁龙 X 等 Windows ARM 笔记本，原生编译运行，内置 CLI 与 WinRT 离线 OCR。</p>
+              </div>
+              <div class="dl-row-action">
+                <span class="dl-meta" data-meta="win-arm64" translate="no">
+                  <span data-release="version">v0.1.5</span> · EXE · 3.4 MB
+                </span>
+                <a
+                  class="btn btn-sm dl-btn"
+                  href="https://github.com/chujianyun/WeChatRelay/releases/latest"
+                  target="_blank"
+                  rel="noopener noreferrer"
+                >
+                  下载 Windows ARM64 版 (.exe)
                 </a>
               </div>
             </div>
@@ -481,7 +529,7 @@
           </div>
 
           <p class="dl-platform-footnote">
-            Windows 版开发中，暂未发布（支持后将在此处与<a class="dl-changelog-link" href="./releases/">版本发布页</a>同步提供）。
+            Windows 端支持直接拖入微信导出的 <code>.zip</code> / 文本文件、剪贴板一键导入以及右键「发送到 → WeChatRelay」；完整版本校验与更新记录见<a class="dl-changelog-link" href="./releases/">版本发布页</a>。
           </p>
         </div>
       </section>
