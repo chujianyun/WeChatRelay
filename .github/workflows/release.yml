@@ -5,6 +5,11 @@ on:
     tags:
       - "v*"
   workflow_dispatch:
+    inputs:
+      windows_only:
+        description: "Only build Windows targets (x64 & arm64)"
+        type: boolean
+        default: false
 
 jobs:
   build:
@@ -16,19 +21,24 @@ jobs:
             os: macos-14
             arch: arm64
             target: aarch64-apple-darwin
+            platform: macos
           - name: macos-intel
             os: macos-14
             arch: x86_64
             target: x86_64-apple-darwin
+            platform: macos
           - name: windows-x64
             os: windows-latest
             arch: x64
             target: x86_64-pc-windows-msvc
+            platform: windows
           - name: windows-arm64
-            os: windows-latest
+            os: windows-11-arm
             arch: arm64
             target: aarch64-pc-windows-msvc
+            platform: windows
 
+    if: ${{ !(github.event_name == 'workflow_dispatch' && inputs.windows_only && matrix.platform == 'macos') }}
     runs-on: ${{ matrix.os }}
 
     steps:
@@ -51,15 +61,15 @@ jobs:
         run: pnpm install --frozen-lockfile || pnpm install
 
       - name: Run Rust core tests
-        if: matrix.arch == 'arm64' && matrix.os == 'macos-14' || matrix.arch == 'x64' && matrix.os == 'windows-latest'
+        if: matrix.arch == 'arm64' && matrix.platform == 'macos' || matrix.arch == 'x64' && matrix.platform == 'windows'
         run: cargo test -p wechat-relay-core
 
       - name: Build macOS (${{ matrix.arch }})
-        if: runner.os == 'macOS'
+        if: matrix.platform == 'macos'
         run: bash scripts/build-macos.sh ${{ matrix.arch }}
 
       - name: Build Windows (${{ matrix.arch }})
-        if: runner.os == 'Windows'
+        if: matrix.platform == 'windows'
         shell: pwsh
         run: ./scripts/build-windows.ps1 -Arch ${{ matrix.arch }}
 

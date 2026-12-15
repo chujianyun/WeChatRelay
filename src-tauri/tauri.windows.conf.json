@@ -1,0 +1,16 @@
+{
+  "bundle": {
+    "resources": {
+      "bin/wechat-relay.exe": "wechat-relay.exe",
+      "../native/windows/SparsePackage/AppxManifest.xml": "windows/AppxManifest.xml",
+      "../native/windows/SparsePackage/register-sparse-package.ps1": "windows/register-sparse-package.ps1"
+    },
+    "windows": {
+      "nsis": {
+        "installMode": "currentUser",
+        "languages": ["SimpChinese", "English"],
+        "displayLanguageSelector": false
+      }
+    }
+  }
+}

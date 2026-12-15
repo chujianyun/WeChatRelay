@@ -267,7 +267,10 @@ fn open_external_url(url: String) -> Result<(), String> {
     }
     #[cfg(target_os = "windows")]
     {
+        use std::os::windows::process::CommandExt;
+        const CREATE_NO_WINDOW: u32 = 0x0800_0000;
         std::process::Command::new("cmd")
+            .creation_flags(CREATE_NO_WINDOW)
             .args(["/C", "start", "", trimmed])
             .spawn()
             .map_err(map_err)?;
@@ -288,11 +291,72 @@ fn consume_inbox() -> Result<Vec<ImportOutcome>, String> {
     store.consume_inbox(true).map_err(map_err)
 }
 
+#[cfg(target_os = "windows")]
+fn ensure_windows_sendto_shortcut() {
+    use std::os::windows::process::CommandExt;
+    const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+
+    let Ok(exe) = std::env::current_exe() else {
+        return;
+    };
+    let Some(app_data) = std::env::var_os("APPDATA") else {
+        return;
+    };
+    let sendto_dir = PathBuf::from(app_data)
+        .join("Microsoft")
+        .join("Windows")
+        .join("SendTo");
+    if !sendto_dir.is_dir() {
+        return;
+    }
+    let lnk_path = sendto_dir.join("WeChatRelay.lnk");
+    let script = r#"
+param([string]$LnkPath, [string]$TargetPath)
+$shell = New-Object -ComObject WScript.Shell
+if (Test-Path $LnkPath) {
+    try {
+        $existing = $shell.CreateShortcut($LnkPath)
+        if ($existing.TargetPath -ieq $TargetPath) { exit 0 }
+    } catch {}
+}
+$sc = $shell.CreateShortcut($LnkPath)
+$sc.TargetPath = $TargetPath
+$sc.WorkingDirectory = Split-Path -Parent $TargetPath
+$sc.Description = '转发微信聊天压缩包或文本到 WeChatRelay'
+$sc.Save()
+"#;
+    let _ = std::process::Command::new("powershell")
+        .creation_flags(CREATE_NO_WINDOW)
+        .args([
+            "-NoProfile",
+            "-NonInteractive",
+            "-WindowStyle",
+            "Hidden",
+            "-Command",
+            script,
+            "-LnkPath",
+            &lnk_path.to_string_lossy(),
+            "-TargetPath",
+            &exe.to_string_lossy(),
+        ])
+        .spawn();
+}
+
+fn collect_launch_file_args() -> Vec<PathBuf> {
+    std::env::args_os()
+        .skip(1)
+        .map(PathBuf::from)
+        .filter(|p| p.is_file())
+        .collect()
+}
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
+    let launch_files = collect_launch_file_args();
+
     tauri::Builder::default()
         .manage(OcrCancelState::default())
-        .setup(|app| {
+        .setup(move |app| {
             // Startup housekeeping: install Agent Skill, mirror settings to ShareExtension,
             // prune expired history and stale SharedExports.
             let should_check_updates = if let Ok(store) = RelayStore::open_default() {
@@ -307,6 +371,39 @@ pub fn run() {
             } else {
                 true
             };
+
+            #[cfg(target_os = "windows")]
+            ensure_windows_sendto_shortcut();
+
+            // Import any files passed via command line (Windows SendTo / drag onto exe / file association)
+            if !launch_files.is_empty() {
+                let files = launch_files.clone();
+                let launch_handle = app.handle().clone();
+                std::thread::spawn(move || {
+                    std::thread::sleep(Duration::from_millis(500));
+                    if let Ok(store) = RelayStore::open_default() {
+                        match store.import_paths(&files, None, None, true) {
+                            Ok(outcome) => {
+                                let _ = launch_handle.emit("inbox-imported", outcome);
+                            }
+                            Err(err) => {
+                                let first = files.first();
+                                let _ = launch_handle.emit(
+                                    "inbox-import-error",
+                                    wechat_relay_core::InboxImportError {
+                                        file_name: first
+                                            .and_then(|p| p.file_name())
+                                            .map(|n| n.to_string_lossy().to_string())
+                                            .unwrap_or_else(|| "启动参数文件".to_string()),
+                                        failed_path: first.cloned().unwrap_or_default(),
+                                        error: err.to_string(),
+                                    },
+                                );
+                            }
+                        }
+                    }
+                });
+            }
 
             // Silent background update check shortly after launch
             if should_check_updates {

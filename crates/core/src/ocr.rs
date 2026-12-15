@@ -175,12 +175,18 @@ fn recognize_windows_ocr(
     timeout: Duration,
     cancel: Option<&AtomicBool>,
 ) -> Result<String> {
+    use std::os::windows::process::CommandExt;
+    const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+
     let ps_script = r#"
 param([string]$Path)
+[Console]::OutputEncoding = [System.Text.Encoding]::UTF8
+$OutputEncoding = [System.Text.Encoding]::UTF8
 Add-Type -AssemblyName System.Runtime.WindowsRuntime
 $null = [Windows.Storage.StorageFile, Windows.Storage, ContentType=WindowsRuntime]
 $null = [Windows.Graphics.Imaging.BitmapDecoder, Windows.Graphics.Imaging, ContentType=WindowsRuntime]
 $null = [Windows.Media.Ocr.OcrEngine, Windows.Foundation, ContentType=WindowsRuntime]
+$null = [Windows.Globalization.Language, Windows.Foundation, ContentType=WindowsRuntime]
 
 function Await($WinRtTask, $ResultType) {
     $asTaskGeneric = ([System.WindowsRuntimeSystemExtensions].GetMethods() | Where-Object {
@@ -197,14 +203,29 @@ $stream = Await ($file.OpenAsync([Windows.Storage.FileAccessMode]::Read)) ([Wind
 $decoder = Await ([Windows.Graphics.Imaging.BitmapDecoder]::CreateAsync($stream)) ([Windows.Graphics.Imaging.BitmapDecoder])
 $bitmap = Await ($decoder.GetSoftwareBitmapAsync()) ([Windows.Graphics.Imaging.SoftwareBitmap])
 $engine = [Windows.Media.Ocr.OcrEngine]::TryCreateFromUserProfileLanguages()
+if ($null -eq $engine) {
+    foreach ($tag in @('zh-Hans-CN', 'zh-CN', 'en-US')) {
+        $lang = [Windows.Globalization.Language]::new($tag)
+        if ([Windows.Media.Ocr.OcrEngine]::IsLanguageSupported($lang)) {
+            $engine = [Windows.Media.Ocr.OcrEngine]::TryCreateFromLanguage($lang)
+            if ($null -ne $engine) { break }
+        }
+    }
+}
+if ($null -eq $engine) {
+    [Console]::Error.WriteLine('当前 Windows 系统未安装可用的离线 OCR 语言包（请安装中文或英文语言包）')
+    exit 3
+}
 $result = Await ($engine.RecognizeAsync($bitmap)) ([Windows.Media.Ocr.OcrResult])
 Write-Output $result.Text
 "#;
 
     let mut cmd = Command::new("powershell");
-    cmd.args([
+    cmd.creation_flags(CREATE_NO_WINDOW).args([
         "-NoProfile",
         "-NonInteractive",
+        "-WindowStyle",
+        "Hidden",
         "-Command",
         ps_script,
         "-Path",

@@ -19,6 +19,7 @@ build/
 *.appx
 *.pfx
 *.cer
+src-tauri/bin/
 
 # Local runtime data
 .wechat-relay/

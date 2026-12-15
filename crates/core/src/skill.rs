@@ -216,6 +216,10 @@ pub fn find_bundled_cli_binary() -> Option<PathBuf> {
             if is_executable_file(&sibling) {
                 return Some(sibling);
             }
+            let in_resources = dir.join("resources").join(bin_name);
+            if is_executable_file(&in_resources) {
+                return Some(in_resources);
+            }
         }
     }
     #[cfg(target_os = "macos")]
@@ -223,6 +227,17 @@ pub fn find_bundled_cli_binary() -> Option<PathBuf> {
         let app_bundle = PathBuf::from(MACOS_BUNDLED_CLI_PATH);
         if is_executable_file(&app_bundle) {
             return Some(app_bundle);
+        }
+    }
+    #[cfg(target_os = "windows")]
+    {
+        if let Some(local_app_data) = env::var_os("LOCALAPPDATA") {
+            let candidate = PathBuf::from(local_app_data)
+                .join("WeChatRelay")
+                .join(bin_name);
+            if is_executable_file(&candidate) {
+                return Some(candidate);
+            }
         }
     }
     None
@@ -297,11 +312,59 @@ fn link_or_copy_binary(src: &Path, dst: &Path) -> Result<()> {
     Ok(())
 }
 
+#[cfg(target_os = "windows")]
+fn ensure_windows_user_path(dir: &Path) {
+    use std::os::windows::process::CommandExt;
+    const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+
+    let script = r#"
+param([string]$TargetDir)
+$current = [Environment]::GetEnvironmentVariable('Path', 'User')
+$parts = @()
+if ($current) {
+    $parts = $current.Split(';') | Where-Object { $_ -and $_.Trim() -ne '' }
+}
+$normTarget = $TargetDir.TrimEnd('\').ToLowerInvariant()
+$exists = $false
+foreach ($p in $parts) {
+    if ($p.TrimEnd('\').ToLowerInvariant() -eq $normTarget) {
+        $exists = $true
+        break
+    }
+}
+if (-not $exists) {
+    $newPath = ($parts + $TargetDir) -join ';'
+    [Environment]::SetEnvironmentVariable('Path', $newPath, 'User')
+}
+"#;
+
+    let _ = std::process::Command::new("powershell")
+        .creation_flags(CREATE_NO_WINDOW)
+        .args([
+            "-NoProfile",
+            "-NonInteractive",
+            "-WindowStyle",
+            "Hidden",
+            "-Command",
+            script,
+            "-TargetDir",
+            &dir.to_string_lossy(),
+        ])
+        .status();
+}
+
 /// Installs `wechat-relay` to a user-writable directory without prompting for admin privileges:
 /// prefers `~/.local/bin/wechat-relay`, and also checks `/usr/local/bin` if user-writable.
 pub fn install_cli_to_path() -> Result<CliInstallStatus> {
     let source = find_bundled_cli_binary().ok_or_else(|| {
-        anyhow!("未找到内置 wechat-relay 可执行文件，请先将 WeChatRelay.app 拖入「应用程序」目录")
+        #[cfg(target_os = "windows")]
+        {
+            anyhow!("未找到内置 wechat-relay.exe 可执行文件，请重新安装 WeChatRelay")
+        }
+        #[cfg(not(target_os = "windows"))]
+        {
+            anyhow!("未找到内置 wechat-relay 可执行文件，请先将 WeChatRelay.app 拖入「应用程序」目录")
+        }
     })?;
     let bin_name = cli_binary_name();
     let home = dirs::home_dir().ok_or_else(|| anyhow!("无法定位用户主目录"))?;
@@ -313,6 +376,8 @@ pub fn install_cli_to_path() -> Result<CliInstallStatus> {
     // 1. Primary: user-space ~/.local/bin/wechat-relay
     if link_or_copy_binary(&source, &local_target).is_ok() {
         installed_at = Some(local_target);
+        #[cfg(target_os = "windows")]
+        ensure_windows_user_path(&local_bin_dir);
     }
 
     // 2. Secondary: if ~/.local/bin is not in PATH and /usr/local/bin is writable by current user,
