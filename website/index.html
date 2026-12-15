@@ -14,7 +14,7 @@
     <meta property="og:title" content="WeChatRelay — 微信聊天一键转发给 AI 的本地工作台" />
     <meta
       property="og:description"
-      content="微信里多选聊天，转发到 WeChatRelay，自动整理好并复制，切到任意 AI 直接粘贴。免费开源，完全在本机运行，支持 macOS。"
+      content="微信里多选聊天，转发到 WeChatRelay，自动整理好并复制，切到任意 AI 直接粘贴。免费开源，聊天只在本机处理，支持 macOS。"
     />
     <meta property="og:image" content="https://relay.wumingai.xyz/icon.png" />
     <script type="application/ld+json">
@@ -44,7 +44,7 @@
                 "name": "聊天记录会上传到任何服务器吗？",
                 "acceptedAnswer": {
                   "@type": "Answer",
-                  "text": "完全不会。所有解压、Markdown 整理、隐私脱敏、图片 OCR 都在你本机离线完成，无账号登录、无云端同步。"
+                  "text": "不会自动上传。所有解压、Markdown 整理、隐私脱敏、图片 OCR 都在你本机完成，无账号登录、无云端同步。软件启动时会检查有没有新版本，不会发送聊天内容。只有你主动提交「问题反馈」时，才会把你填写的内容和附带的截图发给开发者；截图里可能有聊天内容，提交前请检查，不想发送可以移除。"
                 }
               },
               {
@@ -169,7 +169,7 @@
             </a>
           </div>
           <div class="hero-meta" id="hero-platform-note">
-            支持 macOS（Apple Silicon M 系列 / Intel）· Windows 版暂未提供 · 完全本地离线运行
+            支持 macOS（Apple Silicon M 系列 / Intel）· Windows 版暂未提供 · 聊天只在本机处理
           </div>
 
           <div class="flow-showcase" id="flow">
@@ -345,7 +345,7 @@
             </div>
           </div>
           <p class="sub">
-            所有版本均开源免费、无账号登录、完全本地运行。请按芯片选择 Apple Silicon（M 系列）或 Intel 版本；Windows 安装包暂未提供。
+            所有版本均开源免费、无账号登录，聊天只在本机处理。请按芯片选择 Apple Silicon（M 系列）或 Intel 版本；Windows 安装包暂未提供。
           </p>
 
           <div class="download-grid">
@@ -449,7 +449,7 @@
             <details class="faq-item">
               <summary>聊天记录会上传到任何服务器吗？</summary>
               <p>
-                完全不会。所有解压、Markdown 整理、隐私脱敏、图片 OCR 都在你本机离线完成，无账号登录、无云端同步；macOS 分享扩展甚至在沙盒中禁用了网络访问权限。
+                不会自动上传。所有解压、Markdown 整理、隐私脱敏、图片 OCR 都在你本机完成，无账号登录、无云端同步；macOS 分享扩展在沙盒中禁用了网络访问权限。软件启动时会检查有没有新版本，不会发送聊天内容。只有你主动提交「问题反馈」时，才会把你填写的内容和附带的截图发给开发者；截图里可能有聊天内容，提交前请检查，不想发送可以移除。
               </p>
             </details>
 
@@ -474,7 +474,7 @@
         <div class="wrap">
           <p class="eyebrow">悟鸣严选</p>
           <h2>悟鸣还做了这些，也许你也用得上</h2>
-          <p class="sub">和 WeChatRelay 一样，完全本机离线运行，数据只留在你自己的电脑里。</p>
+          <p class="sub">和 WeChatRelay 一样，在你自己的电脑上处理内容。</p>
 
           <div class="tool-grid">
             <a
