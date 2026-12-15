@@ -1,0 +1,428 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>WeChatRelay — 微信聊天一键转发给 AI 的本地工作台</title>
+    <meta
+      name="description"
+      content="微信多选聊天一键转发到 WeChatRelay：不弹多余界面，自动整理为标准 Markdown 写入剪贴板，支持本地隐私脱敏还原、系统原生离线 OCR 与自动安装 Agent Skill。支持 macOS（M 系列 / Intel）与 Windows。"
+    />
+    <link rel="canonical" href="https://relay.wumingai.xyz/" />
+    <meta name="color-scheme" content="light dark" />
+    <meta name="theme-color" content="#fafafa" />
+    <script>
+      (() => {
+        let mode = "system";
+        try {
+          mode = localStorage.getItem("theme") || "system";
+        } catch {}
+        const mq = window.matchMedia("(prefers-color-scheme: dark)");
+        const apply = () => {
+          const resolved = mode === "system" ? (mq.matches ? "dark" : "light") : mode;
+          document.documentElement.dataset.theme = resolved;
+          const meta = document.querySelector('meta[name="theme-color"]');
+          if (meta) meta.content = resolved === "dark" ? "#0b0c0e" : "#fafafa";
+        };
+        mq.addEventListener("change", () => {
+          if (mode === "system") apply();
+        });
+        window.setThemeMode = (next) => {
+          mode = next;
+          try {
+            if (next === "system") localStorage.removeItem("theme");
+            else localStorage.setItem("theme", next);
+          } catch {}
+          apply();
+        };
+        window.getThemeMode = () => mode;
+        apply();
+      })();
+    </script>
+    <link rel="icon" type="image/png" href="./icon.png" />
+    <link rel="stylesheet" href="./styles.css" />
+  </head>
+  <body>
+    <nav class="site-nav">
+      <div class="wrap">
+        <a class="brand" href="#top">
+          <img src="./icon.png" alt="WeChatRelay Logo" width="28" height="28" />
+          <span>WeChatRelay</span>
+        </a>
+
+        <div class="nav-links">
+          <a href="#flow">使用体验</a>
+          <a href="#features">核心能力</a>
+          <a href="#skill">Agent Skill</a>
+          <a href="#downloads">下载安装</a>
+          <a href="#faq">常见问题</a>
+          <a href="#contact">联系我们</a>
+        </div>
+
+        <div class="nav-actions">
+          <a
+            class="icon-btn"
+            href="https://github.com/chujianyun/WeChatRelay"
+            target="_blank"
+            rel="noopener noreferrer"
+            title="GitHub 开源仓库"
+            aria-label="GitHub 开源仓库"
+          >
+            <svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
+              <path
+                fill-rule="evenodd"
+                clip-rule="evenodd"
+                d="M12 2C6.477 2 2 6.484 2 12.017c0 4.425 2.865 8.18 6.839 9.504.5.092.682-.217.682-.483 0-.237-.008-.868-.013-1.703-2.782.605-3.369-1.343-3.369-1.343-.454-1.158-1.11-1.466-1.11-1.466-.908-.62.069-.608.069-.608 1.003.07 1.53 1.032 1.53 1.032.892 1.53 2.341 1.088 2.91.832.092-.647.35-1.088.636-1.338-2.22-.253-4.555-1.113-4.555-4.951 0-1.093.39-1.988 1.029-2.688-.103-.253-.446-1.272.098-2.65 0 0 .84-.27 2.75 1.026A9.564 9.564 0 0 1 12 6.844a9.59 9.59 0 0 1 2.504.337c1.909-1.296 2.747-1.027 2.747-1.027.546 1.379.202 2.398.1 2.651.64.7 1.028 1.595 1.028 2.688 0 3.848-2.339 4.695-4.566 4.943.359.309.678.92.678 1.855 0 1.338-.012 2.419-.012 2.747 0 .268.18.58.688.482A10.02 10.02 0 0 0 22 12.017C22 6.484 17.522 2 12 2Z"
+              />
+            </svg>
+          </a>
+          <button type="button" class="icon-btn" id="theme-toggle" title="切换浅色/深色主题" aria-label="切换主题">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+              <circle cx="12" cy="12" r="4" />
+              <path d="M12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2 12h2M20 12h2M6.34 17.66l-1.41 1.41M19.07 4.93l-1.41 1.41" />
+            </svg>
+          </button>
+        </div>
+      </div>
+    </nav>
+
+    <main id="top">
+      <section class="hero">
+        <div class="wrap">
+          <div class="hero-badge">100% 微信官方分享通道 · 零数据库逆向 · 零封号风险</div>
+          <h1>微信聊天一键转发，直接喂给你的任意 AI</h1>
+          <p class="sub">
+            在微信中多选消息转发到 WeChatRelay，不弹打扰窗口，几秒轻提示后自动消失——聊天记录已整理为干净的
+            Markdown 放入剪贴板，既可直接 ⌘V 粘贴，也能让智能体通过自动安装的 Skill 直接读取。
+          </p>
+
+          <div class="hero-cta">
+            <a class="btn btn-primary" id="hero-primary-download" href="#downloads">免费下载 WeChatRelay</a>
+            <a
+              class="btn"
+              href="https://github.com/chujianyun/WeChatRelay"
+              target="_blank"
+              rel="noopener noreferrer"
+            >
+              查看 GitHub 源码 →
+            </a>
+          </div>
+          <div class="hero-meta" id="hero-platform-note">
+            支持 macOS（Apple Silicon M 系列 / Intel）与 Windows（x64 / ARM64）· 完全本地离线运行
+          </div>
+
+          <div class="flow-showcase" id="flow">
+            <div class="flow-grid">
+              <div class="flow-step">
+                <div class="step-num">1</div>
+                <h3>微信里多选转发</h3>
+                <p>选中多条聊天记录或图片文件，点「合并转发 → 其他应用 → WeChatRelay」。</p>
+              </div>
+              <div class="flow-step">
+                <div class="step-num">2</div>
+                <h3>静默整理，轻提示即走</h3>
+                <p>后台自动安全解压、整理为标准 Markdown 并写入剪贴板，2.6 秒轻提示后自动消失。</p>
+              </div>
+              <div class="flow-step">
+                <div class="step-num">3</div>
+                <h3>粘贴或直接开口叫 AI</h3>
+                <p>切到任意 AI 直接 ⌘V 粘贴；或直接说“根据刚才转发的微信聊天，帮我整理纪要”。</p>
+              </div>
+            </div>
+
+            <div class="toast-mock" aria-label="转发完成轻提示示例">
+              <div class="toast-left">
+                <span class="toast-check">✓</span>
+                <div>
+                  <div class="toast-title">已复制 Markdown 到剪贴板（428 字 · 2 附件）</div>
+                  <div class="toast-desc">
+                    可在任意智能体软件直接 ⌘V 粘贴，也可直接对智能体说：「根据刚才转发的微信聊天，帮我…」
+                  </div>
+                </div>
+              </div>
+              <span class="btn btn-sm">打开工作台（按需脱敏）</span>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <section id="features" class="block">
+        <div class="wrap">
+          <p class="eyebrow">核心能力</p>
+          <h2>不是简单的转发通道，而是面向 AI 的本地上下文工作台</h2>
+          <p class="sub">
+            日常用得顺手，商务场景用得放心：既保留一键复制的极速无感体验，也在需要时提供本地脱敏、离线 OCR 和多批合并。
+          </p>
+
+          <div class="feature-grid">
+            <div class="card">
+              <span class="card-tag">零打扰</span>
+              <h3>默认自动复制标准 Markdown</h3>
+              <p>
+                转发完成后不弹主界面，直接生成结构清晰、带本地附件路径的 Markdown 写入剪贴板，连主程序没开也能直接用。
+              </p>
+            </div>
+
+            <div class="card">
+              <span class="card-tag">隐私保护</span>
+              <h3>一键本地脱敏 + 回复还原</h3>
+              <p>
+                聊天里有人名、手机号、公司名或报价金额？点一下「脱敏」本地替换成 [人物A]、[金额1]，AI 写完回复后还能一键还原。
+              </p>
+            </div>
+
+            <div class="card">
+              <span class="card-tag">离线免费</span>
+              <h3>系统原生图片文字 OCR</h3>
+              <p>
+                直接调用 macOS Vision 与 Windows WinRT 原生离线 OCR，把聊天截图里的文字内嵌进 Markdown，纯文本 AI 也能看懂图。
+              </p>
+            </div>
+
+            <div class="card">
+              <span class="card-tag">免配 MCP</span>
+              <h3>安装即带 Agent Skill</h3>
+              <p>
+                参考 ego-browser 思路，装完软件自动安装本地 Skill 与 CLI，无需改 mcp.json，各大 Coding Agent 开箱就能读取。
+              </p>
+            </div>
+
+            <div class="card">
+              <span class="card-tag">100% 合规</span>
+              <h3>不读数据库、零网络权限</h3>
+              <p>
+                完全走微信官方「转发到其他应用」系统分享接口，不注入微信、不解密聊天库，macOS 分享扩展无任何网络权限。
+              </p>
+            </div>
+
+            <div class="card">
+              <span class="card-tag">轻量跨平台</span>
+              <h3>macOS + Windows 双端支持</h3>
+              <p>
+                基于 Rust + Tauri 2 构建，安装包仅几 MB；macOS 区分 M 系列与 Intel，Windows 主力 x64 并预留 ARM64 原生支持。
+              </p>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <section id="skill" class="block">
+        <div class="wrap">
+          <p class="eyebrow">AI Agent 集成</p>
+          <h2>不用配置 MCP，装完软件智能体就能直接读微信聊天</h2>
+          <p class="sub">
+            WeChatRelay 启动时会自动在 <code>~/.agents/skills/wechat-relay/SKILL.md</code> 安装技能说明，并提供原生单文件 CLI。转发完后，你只需自然语言吩咐 AI。
+          </p>
+
+          <div class="code-box">
+            <div><span class="c"># 获取最新一次从微信转发的 Markdown（若已脱敏，自动只输出脱敏版）</span></div>
+            <div><span class="k">wechat-relay</span> latest</div>
+            <br />
+            <div><span class="c"># 查看最近转发的历史批次与 Token 估算</span></div>
+            <div><span class="k">wechat-relay</span> list</div>
+            <br />
+            <div><span class="c"># 将 AI 生成结果里的 [人物A] / [金额1] 一键还原为真实信息</span></div>
+            <div><span class="k">wechat-relay</span> restore &lt;batch-id&gt; --text "已与[人物A]确认[金额1]方案"</div>
+          </div>
+        </div>
+      </section>
+
+      <section id="downloads" class="block">
+        <div class="wrap">
+          <p class="eyebrow">下载安装</p>
+          <h2>选择你的电脑系统</h2>
+          <p class="sub">
+            所有版本均开源免费、无账号登录、完全本地运行。macOS 请按芯片选择 Apple Silicon（M 系列）或 Intel 版本；Windows 绝大多数电脑直接选 x64 即可。
+          </p>
+
+          <div class="download-grid">
+            <div class="dl-card recommended">
+              <div>
+                <div class="dl-head">
+                  <h3>macOS · Apple 芯片（M1 / M2 / M3 / M4）</h3>
+                  <span class="dl-arch">arm64</span>
+                </div>
+                <p class="dl-note">原生编译，内嵌 Share Extension、Apple Vision 离线 OCR 与 CLI。</p>
+              </div>
+              <div>
+                <a
+                  class="btn btn-primary btn-sm"
+                  href="https://github.com/chujianyun/WeChatRelay/releases/latest"
+                  target="_blank"
+                  rel="noopener noreferrer"
+                >
+                  下载 Apple Silicon 版 (.dmg)
+                </a>
+              </div>
+            </div>
+
+            <div class="dl-card">
+              <div>
+                <div class="dl-head">
+                  <h3>macOS · Intel 芯片</h3>
+                  <span class="dl-arch">x86_64</span>
+                </div>
+                <p class="dl-note">面向 Intel 处理器 Mac，同样内嵌 Share Extension 与离线 OCR。</p>
+              </div>
+              <div>
+                <a
+                  class="btn btn-sm"
+                  href="https://github.com/chujianyun/WeChatRelay/releases/latest"
+                  target="_blank"
+                  rel="noopener noreferrer"
+                >
+                  下载 Intel Mac 版 (.dmg)
+                </a>
+              </div>
+            </div>
+
+            <div class="dl-card recommended">
+              <div>
+                <div class="dl-head">
+                  <h3>Windows · 64 位主力版</h3>
+                  <span class="dl-arch">x64</span>
+                </div>
+                <p class="dl-note">覆盖 95%+ Windows 10/11 电脑，支持 Sparse MSIX 接入微信 4.1+ 与拖拽导入。</p>
+              </div>
+              <div>
+                <a
+                  class="btn btn-primary btn-sm"
+                  href="https://github.com/chujianyun/WeChatRelay/releases/latest"
+                  target="_blank"
+                  rel="noopener noreferrer"
+                >
+                  下载 Windows x64 版 (.exe)
+                </a>
+              </div>
+            </div>
+
+            <div class="dl-card">
+              <div>
+                <div class="dl-head">
+                  <h3>Windows · ARM64 原生版</h3>
+                  <span class="dl-arch">arm64</span>
+                </div>
+                <p class="dl-note">适用于高通骁龙 X 等 Windows ARM 笔记本，原生性能运行。</p>
+              </div>
+              <div>
+                <a
+                  class="btn btn-sm"
+                  href="https://github.com/chujianyun/WeChatRelay/releases/latest"
+                  target="_blank"
+                  rel="noopener noreferrer"
+                >
+                  下载 Windows ARM64 版
+                </a>
+              </div>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <section id="faq" class="block">
+        <div class="wrap">
+          <p class="eyebrow">常见问题</p>
+          <h2>放心下载前，你可能关心的几个问题</h2>
+          <div class="faq-list">
+            <details class="faq-item" open>
+              <summary>使用 WeChatRelay 会导致微信封号吗？</summary>
+              <p>
+                不会。WeChatRelay 不读取、不解密微信本地数据库，也不注入或修改微信进程，100% 使用微信 4.1+ 官方提供的「转发到其他应用」系统分享功能，对微信而言等同于正常的系统分享操作。
+              </p>
+            </details>
+
+            <details class="faq-item">
+              <summary>聊天记录会上传到任何服务器吗？</summary>
+              <p>
+                完全不会。所有解压、Markdown 整理、隐私脱敏、图片 OCR 都在你本机离线完成，无账号登录、无云端同步；macOS 分享扩展甚至在沙盒中禁用了网络访问权限。
+              </p>
+            </details>
+
+            <details class="faq-item">
+              <summary>为什么转发完没有弹出主界面？我要脱敏怎么办？</summary>
+              <p>
+                为了不打断你的思路，默认采用「自动复制 Markdown + 2.6 秒轻提示自动消失」的极速体验。如果你这次聊天包含客户隐私需要脱敏，只需在轻提示上点一下「打开工作台（脱敏）」，或随时从应用列表打开 WeChatRelay 即可。
+              </p>
+            </details>
+
+            <details class="faq-item">
+              <summary>在微信“选择电脑中的应用”里没看到 WeChatRelay 怎么办？</summary>
+              <p>
+                macOS 请确保已将 WeChatRelay 拖入「应用程序」文件夹并至少打开过一次，再到「系统设置 → 通用 → 登录项与扩展 → 共享」中勾选 WeChatRelay；Windows 请确保微信已更新至 4.1 及以上版本。
+              </p>
+            </details>
+          </div>
+        </div>
+      </section>
+
+      <section id="contact" class="block">
+        <div class="wrap">
+          <p class="eyebrow">联系我们</p>
+          <h2>欢迎反馈建议，或在 GitHub 上一起完善它</h2>
+          <p class="sub">
+            使用中遇到任何问题、有新的 AI 工作流或脱敏规则建议，欢迎扫码联系我，也可以到 GitHub 提 Issue 或点个 Star 支持。
+          </p>
+
+          <div class="contact-grid">
+            <div class="contact-card">
+              <span class="card-tag">微信交流</span>
+              <div class="contact-qr-frame">
+                <img src="./wechat-qr.jpg" alt="个人微信二维码" width="176" height="176" />
+              </div>
+              <h3>扫码加微信交流</h3>
+              <p>反馈使用体验、提出功能建议，或交流个人效率与 AI 工具。</p>
+            </div>
+
+            <div class="contact-card">
+              <span class="card-tag">微信公众号</span>
+              <div class="contact-qr-frame">
+                <img src="./official-account-qr.jpg" alt="微信公众号二维码" width="176" height="176" />
+              </div>
+              <h3>关注我的公众号</h3>
+              <p>获取 WeChatRelay、悟鸣脱敏、WPaste 等自研工具的更新动态。</p>
+            </div>
+
+            <div class="contact-card">
+              <span class="card-tag">开源仓库</span>
+              <div style="margin: 26px 0 18px; color: var(--text);">
+                <svg width="64" height="64" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
+                  <path
+                    fill-rule="evenodd"
+                    clip-rule="evenodd"
+                    d="M12 2C6.477 2 2 6.484 2 12.017c0 4.425 2.865 8.18 6.839 9.504.5.092.682-.217.682-.483 0-.237-.008-.868-.013-1.703-2.782.605-3.369-1.343-3.369-1.343-.454-1.158-1.11-1.466-1.11-1.466-.908-.62.069-.608.069-.608 1.003.07 1.53 1.032 1.53 1.032.892 1.53 2.341 1.088 2.91.832.092-.647.35-1.088.636-1.338-2.22-.253-4.555-1.113-4.555-4.951 0-1.093.39-1.988 1.029-2.688-.103-.253-.446-1.272.098-2.65 0 0 .84-.27 2.75 1.026A9.564 9.564 0 0 1 12 6.844a9.59 9.59 0 0 1 2.504.337c1.909-1.296 2.747-1.027 2.747-1.027.546 1.379.202 2.398.1 2.651.64.7 1.028 1.595 1.028 2.688 0 3.848-2.339 4.695-4.566 4.943.359.309.678.92.678 1.855 0 1.338-.012 2.419-.012 2.747 0 .268.18.58.688.482A10.02 10.02 0 0 0 22 12.017C22 6.484 17.522 2 12 2Z"
+                  />
+                </svg>
+              </div>
+              <h3>chujianyun/WeChatRelay</h3>
+              <p>查看完整 Rust + Tauri + 原生分享源码，欢迎提交 Issue 或点个 Star。</p>
+              <a
+                class="btn btn-sm"
+                style="margin-top: 8px;"
+                href="https://github.com/chujianyun/WeChatRelay"
+                target="_blank"
+                rel="noopener noreferrer"
+              >
+                访问 GitHub 仓库 →
+              </a>
+            </div>
+          </div>
+        </div>
+      </section>
+    </main>
+
+    <footer>
+      <div class="wrap">
+        <div>© 2026 WeChatRelay · 悟鸣 AI 自研工具系列</div>
+        <div class="links">
+          <a href="https://redaction.wumingai.xyz/" target="_blank" rel="noopener noreferrer">悟鸣脱敏</a>
+          <a href="https://paste.wumingai.xyz/" target="_blank" rel="noopener noreferrer">WPaste</a>
+          <a href="https://zip.wumingai.xyz/" target="_blank" rel="noopener noreferrer">轻压</a>
+          <a href="#downloads">下载客户端</a>
+          <a href="#contact">联系我们</a>
+        </div>
+      </div>
+    </footer>
+
+    <script src="./app.js"></script>
+  </body>
+</html>

@@ -1,0 +1,31 @@
+{
+  "version": "0.1.0",
+  "date": "2026-12-15",
+  "releaseUrl": "https://github.com/chujianyun/WeChatRelay/releases",
+  "downloads": {
+    "macArm64": {
+      "label": "macOS（Apple 芯片 M1/M2/M3/M4）",
+      "arch": "aarch64",
+      "url": "https://github.com/chujianyun/WeChatRelay/releases/latest",
+      "note": "含原生 Share Extension、Vision 离线 OCR 与 CLI"
+    },
+    "macIntel": {
+      "label": "macOS（Intel 芯片）",
+      "arch": "x86_64",
+      "url": "https://github.com/chujianyun/WeChatRelay/releases/latest",
+      "note": "含原生 Share Extension、Vision 离线 OCR 与 CLI"
+    },
+    "winX64": {
+      "label": "Windows（x64 64 位主力版）",
+      "arch": "x64",
+      "url": "https://github.com/chujianyun/WeChatRelay/releases/latest",
+      "note": "覆盖 95%+ Windows 电脑，含 Sparse MSIX 与 CLI"
+    },
+    "winArm64": {
+      "label": "Windows（ARM64 原生版）",
+      "arch": "arm64",
+      "url": "https://github.com/chujianyun/WeChatRelay/releases/latest",
+      "note": "适用于高通骁龙 X 等 Windows ARM 设备"
+    }
+  }
+}
