@@ -33,12 +33,25 @@ build_one() {
   cargo build --release -p wechat-relay-cli --target "$rust_target"
 
   echo "=== Building WeChatRelay Desktop App ($rust_target) ==="
-  pnpm tauri build --target "$rust_target" --bundles app,dmg
+  pnpm tauri build --target "$rust_target" --bundles app
 
   local app_bundle="target/${rust_target}/release/bundle/macos/WeChatRelay.app"
   if [[ -d "$app_bundle" ]]; then
     cp "target/${rust_target}/release/wechat-relay" "$app_bundle/Contents/MacOS/wechat-relay"
     bash "$ROOT_DIR/native/macos/embed-share-extension.sh" "$app_bundle" "$arch" "$SIGN_IDENTITY"
+
+    local dmg_arch="$arch"
+    [[ "$arch" == "arm64" ]] && dmg_arch="aarch64"
+    [[ "$arch" == "x86_64" ]] && dmg_arch="x64"
+    local dmg_dir="target/${rust_target}/release/bundle/dmg"
+    mkdir -p "$dmg_dir"
+    local stage_dir="$dmg_dir/.stage-${dmg_arch}"
+    rm -rf "$stage_dir" && mkdir -p "$stage_dir"
+    cp -R "$app_bundle" "$stage_dir/WeChatRelay.app"
+    ln -s /Applications "$stage_dir/Applications"
+    hdiutil create -volname "WeChatRelay" -srcfolder "$stage_dir" -ov -format UDZO \
+      "$dmg_dir/WeChatRelay_0.1.0_${dmg_arch}.dmg" >/dev/null
+    rm -rf "$stage_dir"
   fi
 }
 

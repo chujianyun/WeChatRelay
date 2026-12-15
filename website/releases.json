@@ -1,7 +1,7 @@
 {
   "version": "0.1.0",
   "releasedAt": "2026-12-15",
-  "releaseUrl": "https://github.com/chujianyun/WeChatRelay/releases",
+  "releaseUrl": "https://github.com/chujianyun/WeChatRelay/releases/tag/v0.1.0",
   "artifacts": [
     {
       "id": "macos-arm64",
@@ -10,9 +10,9 @@
       "subtitle": "Apple Silicon (arm64)",
       "format": "DMG",
       "filename": "WeChatRelay_0.1.0_aarch64.dmg",
-      "url": "https://github.com/chujianyun/WeChatRelay/releases/latest",
-      "sizeText": "3.7 MB",
-      "sha256": ""
+      "url": "https://mingmingruyue-hz.oss-cn-hangzhou.aliyuncs.com/2025/WeChatRelay_0.1.0_aarch64.dmg",
+      "sizeText": "8.1 MB",
+      "sha256": "bc96b43ad6a7c2036cd44ab5468afadb3075b6426941531db4ef99874d30960a"
     },
     {
       "id": "macos-x86_64",
@@ -21,9 +21,9 @@
       "subtitle": "Intel (x86_64)",
       "format": "DMG",
       "filename": "WeChatRelay_0.1.0_x64.dmg",
-      "url": "https://github.com/chujianyun/WeChatRelay/releases/latest",
-      "sizeText": "--",
-      "sha256": ""
+      "url": "https://mingmingruyue-hz.oss-cn-hangzhou.aliyuncs.com/2025/WeChatRelay_0.1.0_x64.dmg",
+      "sizeText": "8.6 MB",
+      "sha256": "767ffe1e5640431959e56eb8636d88bc3c4ec2d069c34b00a25c0cbb12f6b983"
     },
     {
       "id": "windows-x64",
@@ -32,7 +32,7 @@
       "subtitle": "Windows x64",
       "format": "EXE",
       "filename": "WeChatRelay_0.1.0_x64-setup.exe",
-      "url": "https://github.com/chujianyun/WeChatRelay/releases/latest",
+      "url": "https://github.com/chujianyun/WeChatRelay/releases/tag/v0.1.0",
       "sizeText": "--",
       "sha256": ""
     },
@@ -43,7 +43,7 @@
       "subtitle": "Windows ARM64",
       "format": "EXE",
       "filename": "WeChatRelay_0.1.0_arm64-setup.exe",
-      "url": "https://github.com/chujianyun/WeChatRelay/releases/latest",
+      "url": "https://github.com/chujianyun/WeChatRelay/releases/tag/v0.1.0",
       "sizeText": "--",
       "sha256": ""
     }
