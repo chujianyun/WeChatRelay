@@ -189,10 +189,10 @@
             </div>
 
             <div class="card">
-              <span class="card-tag">免配 MCP</span>
-              <h3>安装即带 Agent Skill</h3>
+              <span class="card-tag">AI 联动</span>
+              <h3>自动配好 Skill，开口就能用</h3>
               <p>
-                参考 ego-browser 思路，装完软件自动安装本地 Skill 与 CLI，无需改 mcp.json，各大 Coding Agent 开箱就能读取。
+                装完软件会自动给你的 AI 助手装好专属 Skill，不用手动折腾配置，转发完直接开口吩咐智能体即可读取聊天内容。
               </p>
             </div>
 
@@ -217,22 +217,59 @@
 
       <section id="skill" class="block">
         <div class="wrap">
-          <p class="eyebrow">AI Agent 集成</p>
-          <h2>不用配置 MCP，装完软件智能体就能直接读微信聊天</h2>
+          <p class="eyebrow">智能体联动</p>
+          <h2>无需复杂配置，通过 Skill 直接读取转发的聊天</h2>
           <p class="sub">
-            WeChatRelay 启动时会自动在 <code>~/.agents/skills/wechat-relay/SKILL.md</code> 安装技能说明，并提供原生单文件 CLI。转发完后，你只需自然语言吩咐 AI。
+            安装 WeChatRelay 后，会自动为你的 AI 智能体配好专属 Skill。微信转发完成后，除了直接 ⌘V 粘贴，也可以直接对智能体说下面这样的话：
           </p>
 
-          <div class="code-box">
-            <div><span class="c"># 获取最新一次从微信转发的 Markdown（若已脱敏，自动只输出脱敏版）</span></div>
-            <div><span class="k">wechat-relay</span> latest</div>
-            <br />
-            <div><span class="c"># 查看最近转发的历史批次与 Token 估算</span></div>
-            <div><span class="k">wechat-relay</span> list</div>
-            <br />
-            <div><span class="c"># 将 AI 生成结果里的 [人物A] / [金额1] 一键还原为真实信息</span></div>
-            <div><span class="k">wechat-relay</span> restore &lt;batch-id&gt; --text "已与[人物A]确认[金额1]方案"</div>
+          <div class="prompt-grid">
+            <div class="prompt-card">
+              <div class="prompt-label">整理会议 / 客户跟进纪要</div>
+              <p class="prompt-text">
+                “根据刚才转发的微信聊天，帮我整理一份结构化跟进纪要，列出核心结论、待办事项和负责人。”
+              </p>
+              <button
+                type="button"
+                class="btn btn-sm"
+                data-copy="根据刚才转发的微信聊天，帮我整理一份结构化跟进纪要，列出核心结论、待办事项和负责人。"
+              >
+                复制这句提示词
+              </button>
+            </div>
+
+            <div class="prompt-card">
+              <div class="prompt-label">起草高情商回复</div>
+              <p class="prompt-text">
+                “结合刚才转发的这段微信聊天，帮我起草 2 版得体、简洁的回复，语气自然一点。”
+              </p>
+              <button
+                type="button"
+                class="btn btn-sm"
+                data-copy="结合刚才转发的这段微信聊天，帮我起草 2 版得体、简洁的回复，语气自然一点。"
+              >
+                复制这句提示词
+              </button>
+            </div>
+
+            <div class="prompt-card">
+              <div class="prompt-label">提炼关键信息与风险</div>
+              <p class="prompt-text">
+                “帮我把刚才转发的微信聊天里的报价、时间节点和需要注意的风险点整理成表格。”
+              </p>
+              <button
+                type="button"
+                class="btn btn-sm"
+                data-copy="帮我把刚才转发的微信聊天里的报价、时间节点和需要注意的风险点整理成表格。"
+              >
+                复制这句提示词
+              </button>
+            </div>
           </div>
+
+          <p class="skill-footnote">
+            如果你开启了「一键脱敏」，智能体通过 Skill 读到的也会自动是脱敏后的内容；生成回复后，还能一键还原真实称呼与金额。
+          </p>
         </div>
       </section>
 

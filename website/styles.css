@@ -379,25 +379,42 @@ section.block .sub {
   color: var(--text-secondary);
 }
 
-/* Code Snippet */
-.code-box {
-  margin-top: 22px;
-  background: #0f172a;
-  color: #e2e8f0;
-  border-radius: 14px;
-  padding: 18px 20px;
-  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+/* Prompt Examples */
+.prompt-grid {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 18px;
+}
+
+.prompt-card {
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  padding: 20px;
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  gap: 14px;
+  box-shadow: var(--shadow-sm);
+}
+
+.prompt-label {
+  font-size: 12px;
+  font-weight: 700;
+  color: var(--accent);
+}
+
+.prompt-text {
+  margin: 0;
+  font-size: 14px;
+  line-height: 1.65;
+  color: var(--text);
+}
+
+.skill-footnote {
+  margin: 18px 0 0;
   font-size: 13px;
-  overflow-x: auto;
-  line-height: 1.7;
-}
-
-.code-box .c {
-  color: #94a3b8;
-}
-
-.code-box .k {
-  color: #34d399;
+  color: var(--muted);
 }
 
 /* Downloads Grid */
@@ -645,6 +662,7 @@ footer .links a:hover {
 @media (max-width: 860px) {
   .flow-grid,
   .feature-grid,
+  .prompt-grid,
   .download-grid,
   .tool-grid,
   .contact-grid {
