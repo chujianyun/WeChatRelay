@@ -1,8 +1,8 @@
 {
-  "version": "0.1.5",
+  "version": "0.1.6",
   "releasedAt": "2026-12-16",
-  "releaseUrl": "https://relay.wumingai.xyz/releases/#v0.1.5",
-  "notes": "正式支持 Windows（x64 / ARM64），内置 CLI 自动加入 PATH、右键「发送到」一键导入与离线 OCR 优化",
+  "releaseUrl": "https://relay.wumingai.xyz/releases/#v0.1.6",
+  "notes": "修复微信合并转发两行头部解析错位与日期被误脱敏为人名的问题，并自动修复历史导入批次",
   "artifacts": [
     {
       "id": "macos-arm64",
@@ -10,10 +10,10 @@
       "label": "macOS · Apple 芯片（M1 / M2 / M3 / M4）",
       "subtitle": "Apple Silicon (arm64)",
       "format": "DMG",
-      "filename": "WeChatRelay_0.1.5_aarch64.dmg",
-      "url": "https://mingmingruyue-hz.oss-cn-hangzhou.aliyuncs.com/2025/WeChatRelay_0.1.5_aarch64.dmg",
+      "filename": "WeChatRelay_0.1.6_aarch64.dmg",
+      "url": "https://mingmingruyue-hz.oss-cn-hangzhou.aliyuncs.com/2025/WeChatRelay_0.1.6_aarch64.dmg",
       "sizeText": "10 MB",
-      "sha256": "daa69dcafd77f233049754f871a52b1e6be6f462aeb40efd87b2eec397d553f0"
+      "sha256": "356baed9c577f5f590910216227e584f27359479575374bd3d67c10cccafabe4"
     },
     {
       "id": "macos-x86_64",
@@ -21,10 +21,10 @@
       "label": "macOS · Intel 芯片",
       "subtitle": "Intel (x86_64)",
       "format": "DMG",
-      "filename": "WeChatRelay_0.1.5_x64.dmg",
-      "url": "https://mingmingruyue-hz.oss-cn-hangzhou.aliyuncs.com/2025/WeChatRelay_0.1.5_x64.dmg",
+      "filename": "WeChatRelay_0.1.6_x64.dmg",
+      "url": "https://mingmingruyue-hz.oss-cn-hangzhou.aliyuncs.com/2025/WeChatRelay_0.1.6_x64.dmg",
       "sizeText": "11 MB",
-      "sha256": "3745f3ffb74382c5d60a74443313263a18ac03d0a5af7662449e56f967b20578"
+      "sha256": "8200a0d9b602d30ff990632d7731bfd50c19e138822ddaa3e32bb32fa39bea31"
     },
     {
       "id": "windows-x64",
@@ -32,10 +32,10 @@
       "label": "Windows · 64 位主力版",
       "subtitle": "Windows x64",
       "format": "EXE",
-      "filename": "WeChatRelay_0.1.5_x64-setup.exe",
-      "url": "https://mingmingruyue-hz.oss-cn-hangzhou.aliyuncs.com/2025/WeChatRelay_0.1.5_x64-setup.exe",
-      "sizeText": "4.1 MB",
-      "sha256": "9ee51e6c67ba4a801c80cd6b8bfe2333f3ae2d5ed1b343368acdfdb0f4f03ace"
+      "filename": "WeChatRelay_0.1.6_x64-setup.exe",
+      "url": "https://mingmingruyue-hz.oss-cn-hangzhou.aliyuncs.com/2025/WeChatRelay_0.1.6_x64-setup.exe",
+      "sizeText": "4.2 MB",
+      "sha256": "85b600408842c56fb6004d89209d7996a68d1a0baaf0dc1d3578482eb7827f1d"
     },
     {
       "id": "windows-arm64",
@@ -43,10 +43,10 @@
       "label": "Windows · ARM64 原生版",
       "subtitle": "Windows ARM64",
       "format": "EXE",
-      "filename": "WeChatRelay_0.1.5_arm64-setup.exe",
-      "url": "https://mingmingruyue-hz.oss-cn-hangzhou.aliyuncs.com/2025/WeChatRelay_0.1.5_arm64-setup.exe",
+      "filename": "WeChatRelay_0.1.6_arm64-setup.exe",
+      "url": "https://mingmingruyue-hz.oss-cn-hangzhou.aliyuncs.com/2025/WeChatRelay_0.1.6_arm64-setup.exe",
       "sizeText": "3.4 MB",
-      "sha256": "1d3cf02c479ae692b7f3a0bc628f7d70a34cb1b25a909c57f3c198f65796de84"
+      "sha256": "33f7815908e39eea91e501845e8251ebf8dea8dc1d22bbafc0fa1a62da74be4d"
     }
   ]
 }

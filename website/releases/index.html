@@ -93,7 +93,7 @@
           >
             悟鸣官网
           </a>
-          <a class="btn btn-primary btn-sm" href="../#downloads">下载 <span id="nav-version" data-release="version" translate="no">v0.1.5</span></a>
+          <a class="btn btn-primary btn-sm" href="../#downloads">下载 <span id="nav-version" data-release="version" translate="no">v0.1.6</span></a>
         </div>
       </div>
     </nav>
@@ -120,11 +120,39 @@
       </header>
 
       <div class="release-list">
-        <article class="release-entry is-latest" id="v0.1.5">
+        <article class="release-entry is-latest" id="v0.1.6">
+          <div class="release-top">
+            <div class="release-ver-wrap">
+              <h2 class="release-ver" translate="no">v0.1.6</h2>
+              <span class="release-tag-latest">最新版本</span>
+            </div>
+            <span class="release-date">2026-12-16</span>
+          </div>
+          <p class="release-summary">
+            修复新版微信合并转发两行头部解析错位与日期被误脱敏为人名的问题，并支持历史导入批次自动修复。
+          </p>
+          <ul class="release-bullets">
+            <li><strong>微信合并转发两行头部解析</strong>：完整识别「人名行 + 中文日期时间行」格式，自动去除前导 <code>·</code> 符号，消息卡片与 Markdown 准确呈现「第一行人名 + 右侧时间 + 下方正文」。</li>
+            <li><strong>脱敏日期防护</strong>：脱敏引擎过滤日期/时间类字符串，彻底避免把 <code>2026年12月15日</code> 等日期误识别为 <code>[人物A]</code>。</li>
+            <li><strong>历史批次自动修复</strong>：加载旧版本已导入的错乱聊天记录时，自动基于原始文本重解析并重建脱敏映射。</li>
+          </ul>
+          <div class="release-links">
+            <a class="btn btn-primary btn-sm" href="../#downloads">前往下载</a>
+            <a
+              class="btn btn-sm"
+              href="https://github.com/chujianyun/WeChatRelay/releases/tag/v0.1.6"
+              target="_blank"
+              rel="noopener noreferrer"
+            >
+              在 GitHub 查看 v0.1.6 →
+            </a>
+          </div>
+        </article>
+
+        <article class="release-entry" id="v0.1.5">
           <div class="release-top">
             <div class="release-ver-wrap">
               <h2 class="release-ver" translate="no">v0.1.5</h2>
-              <span class="release-tag-latest">最新版本</span>
             </div>
             <span class="release-date">2026-12-16</span>
           </div>
