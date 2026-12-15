@@ -1,4 +1,4 @@
-use crate::models::{ChatBatch, RedactionEntry};
+use crate::models::{ChatBatch, RedactionEntry, RestoreResult};
 use regex::Regex;
 use std::collections::{HashMap, HashSet};
 use std::sync::OnceLock;
@@ -8,6 +8,14 @@ struct Rule {
     prefix: &'static str,
     regex: Regex,
 }
+
+const SPEAKER_STOPWORDS: &[&str] = &[
+    "我", "你", "他", "她", "它", "我们", "你们", "他们", "大家", "自己", "这里", "那里",
+    "公司", "团队", "群主", "管理员", "客户", "老板", "同事", "朋友", "老师", "同学", "助手",
+    "测试", "系统", "消息", "好的", "收到", "可以", "谢谢", "你好", "哈哈", "哈哈哈", "微信",
+    "文件", "图片", "视频", "语音", "链接", "群聊", "工作", "项目", "时间", "今天", "明天",
+    "昨天", "问题", "方案", "会议", "通知", "确认", "一下", "什么", "这个", "那个", "没有",
+];
 
 fn builtin_rules() -> &'static [Rule] {
     static RULES: OnceLock<Vec<Rule>> = OnceLock::new();
@@ -47,10 +55,41 @@ fn builtin_rules() -> &'static [Rule] {
     })
 }
 
+fn remaining_placeholder_regex() -> &'static Regex {
+    static RE: OnceLock<Regex> = OnceLock::new();
+    RE.get_or_init(|| {
+        Regex::new(r"[\[\u{3010}](?:人物|手机号|身份证|邮箱|账号|金额|机构|敏感词)[^\]\u{3011}\r\n]{1,12}[\]\u{3011}]")
+            .unwrap()
+    })
+}
+
+pub fn should_guard_speaker_in_body(entry: &RedactionEntry) -> bool {
+    if entry.category != "speaker" {
+        return false;
+    }
+    let trimmed = entry.original.trim();
+    trimmed.chars().count() < 2 || SPEAKER_STOPWORDS.contains(&trimmed)
+}
+
 pub fn build_redaction_map(
     batch: &ChatBatch,
     redact_speakers: bool,
     custom_terms: &[String],
+) -> Vec<RedactionEntry> {
+    let excluded_originals: HashSet<String> = batch
+        .redaction_map
+        .iter()
+        .filter(|e| e.excluded)
+        .map(|e| e.original.clone())
+        .collect();
+    build_redaction_map_with_exclusions(batch, redact_speakers, custom_terms, &excluded_originals)
+}
+
+pub fn build_redaction_map_with_exclusions(
+    batch: &ChatBatch,
+    redact_speakers: bool,
+    custom_terms: &[String],
+    excluded_originals: &HashSet<String>,
 ) -> Vec<RedactionEntry> {
     let mut seen: HashMap<String, String> = HashMap::new();
     let mut entries: Vec<RedactionEntry> = Vec::new();
@@ -78,6 +117,8 @@ pub fn build_redaction_map(
             placeholder: label,
             original: orig.to_string(),
             category: category.to_string(),
+            excluded: excluded_originals.contains(orig),
+            hit_count: 0,
         });
     };
 
@@ -99,13 +140,15 @@ pub fn build_redaction_map(
         }
     }
 
-    // 3. Builtin patterns across message contents and OCR text
+    // 3. Builtin patterns across message contents, OCR text, and attachment names
     let mut corpus = String::new();
     for msg in &batch.messages {
         corpus.push_str(&msg.content);
         corpus.push('\n');
     }
     for att in &batch.attachments {
+        corpus.push_str(&att.file_name);
+        corpus.push('\n');
         if let Some(ocr) = &att.ocr_text {
             corpus.push_str(ocr);
             corpus.push('\n');
@@ -126,7 +169,86 @@ pub fn build_redaction_map(
         }
     }
 
+    // 4. Compute accurate hit counts per entry across batch
+    for entry in &mut entries {
+        entry.hit_count = count_entry_hits(batch, entry);
+    }
+
     entries
+}
+
+fn count_entry_hits(batch: &ChatBatch, entry: &RedactionEntry) -> usize {
+    if entry.original.is_empty() {
+        return 0;
+    }
+    let mut hits = 0usize;
+    let guarded = should_guard_speaker_in_body(entry);
+
+    hits += count_text_hits(&batch.title, &entry.original, guarded);
+    for msg in &batch.messages {
+        if let Some(sp) = &msg.speaker {
+            if sp.trim() == entry.original {
+                hits += 1;
+            } else if !guarded {
+                hits += sp.matches(&entry.original).count();
+            }
+        }
+        hits += count_text_hits(&msg.content, &entry.original, guarded);
+    }
+    for att in &batch.attachments {
+        hits += count_text_hits(&att.file_name, &entry.original, guarded);
+        if let Some(ocr) = &att.ocr_text {
+            hits += count_text_hits(ocr, &entry.original, guarded);
+        }
+    }
+    hits
+}
+
+fn count_text_hits(text: &str, needle: &str, mention_only: bool) -> usize {
+    if !mention_only {
+        return text.matches(needle).count();
+    }
+    let mention = format!("@{needle}");
+    let mut count = 0usize;
+    let mut offset = 0usize;
+    while let Some(pos) = text[offset..].find(&mention) {
+        let end = offset + pos + mention.len();
+        if is_mention_boundary(text, end) {
+            count += 1;
+        }
+        offset = end;
+    }
+    count
+}
+
+fn is_mention_boundary(text: &str, byte_idx: usize) -> bool {
+    match text[byte_idx..].chars().next() {
+        None => true,
+        Some(ch) => !ch.is_alphanumeric() && ch != '_',
+    }
+}
+
+fn replace_mention_only(text: &str, needle: &str, placeholder: &str) -> String {
+    let mention = format!("@{needle}");
+    if !text.contains(&mention) {
+        return text.to_string();
+    }
+    let mut out = String::with_capacity(text.len());
+    let mut cursor = 0usize;
+    while let Some(rel) = text[cursor..].find(&mention) {
+        let start = cursor + rel;
+        let end = start + mention.len();
+        out.push_str(&text[cursor..start]);
+        if is_mention_boundary(text, end) {
+            out.push('@');
+            out.push_str(placeholder);
+        } else {
+            out.push_str(&text[start..end]);
+        }
+        cursor = end;
+    }
+    out.push_str(&text[cursor..]);
+    out
 }
 
 fn trim_company_leading_particles(mut s: &str) -> &str {
@@ -152,32 +274,101 @@ fn trim_company_leading_particles(mut s: &str) -> &str {
     s
 }
 
+/// Applies redaction to a speaker header field (always maps speaker names directly,
+/// including single-character nicknames or common words, unless excluded).
+pub fn apply_redaction_to_speaker(speaker: &str, entries: &[RedactionEntry]) -> String {
+    if entries.is_empty() {
+        return speaker.to_string();
+    }
+    let trimmed = speaker.trim();
+    for entry in entries {
+        if !entry.excluded && entry.category == "speaker" && entry.original == trimmed {
+            return entry.placeholder.clone();
+        }
+    }
+    let mut sorted: Vec<&RedactionEntry> = entries
+        .iter()
+        .filter(|e| !e.excluded && !e.original.is_empty())
+        .collect();
+    sorted.sort_by(|a, b| b.original.len().cmp(&a.original.len()));
+
+    let mut out = speaker.to_string();
+    for entry in sorted {
+        out = out.replace(&entry.original, &entry.placeholder);
+    }
+    out
+}
+
+/// Applies redaction to message body / title / OCR / attachment names.
+/// Single-character or stopword speaker nicknames are only replaced in `@nickname` form
+/// to avoid corrupting Chinese sentences.
 pub fn apply_redaction(text: &str, entries: &[RedactionEntry]) -> String {
     if entries.is_empty() {
         return text.to_string();
     }
-    let mut sorted: Vec<&RedactionEntry> = entries.iter().collect();
+    let mut sorted: Vec<&RedactionEntry> = entries
+        .iter()
+        .filter(|e| !e.excluded && !e.original.is_empty())
+        .collect();
     sorted.sort_by(|a, b| b.original.len().cmp(&a.original.len()));
 
     let mut out = text.to_string();
     for entry in sorted {
-        if !entry.original.is_empty() {
+        if should_guard_speaker_in_body(entry) {
+            out = replace_mention_only(&out, &entry.original, &entry.placeholder);
+        } else {
             out = out.replace(&entry.original, &entry.placeholder);
         }
     }
     out
 }
 
-pub fn restore_redacted_text(text: &str, entries: &[RedactionEntry]) -> String {
-    if entries.is_empty() {
-        return text.to_string();
-    }
-    let mut sorted: Vec<&RedactionEntry> = entries.iter().collect();
+fn fullwidth_placeholder_variant(placeholder: &str) -> Option<String> {
+    let inner = placeholder.strip_prefix('[')?.strip_suffix(']')?;
+    Some(format!("【{inner}】"))
+}
+
+pub fn restore_redacted_text_detailed(text: &str, entries: &[RedactionEntry]) -> RestoreResult {
+    let mut sorted: Vec<&RedactionEntry> = entries
+        .iter()
+        .filter(|e| !e.excluded && !e.placeholder.is_empty())
+        .collect();
     sorted.sort_by(|a, b| b.placeholder.len().cmp(&a.placeholder.len()));
 
     let mut out = text.to_string();
+    let mut replaced_count = 0usize;
+
     for entry in sorted {
-        out = out.replace(&entry.placeholder, &entry.original);
+        let count_half = out.matches(&entry.placeholder).count();
+        if count_half > 0 {
+            out = out.replace(&entry.placeholder, &entry.original);
+            replaced_count += count_half;
+        }
+        if let Some(fullwidth) = fullwidth_placeholder_variant(&entry.placeholder) {
+            let count_full = out.matches(&fullwidth).count();
+            if count_full > 0 {
+                out = out.replace(&fullwidth, &entry.original);
+                replaced_count += count_full;
+            }
+        }
     }
-    out
+
+    let mut remaining_seen = HashSet::new();
+    let mut remaining_placeholders = Vec::new();
+    for m in remaining_placeholder_regex().find_iter(&out) {
+        let token = m.as_str().to_string();
+        if remaining_seen.insert(token.clone()) {
+            remaining_placeholders.push(token);
+        }
+    }
+
+    RestoreResult {
+        restored_text: out,
+        replaced_count,
+        remaining_placeholders,
+    }
+}
+
+pub fn restore_redacted_text(text: &str, entries: &[RedactionEntry]) -> String {
+    restore_redacted_text_detailed(text, entries).restored_text
 }

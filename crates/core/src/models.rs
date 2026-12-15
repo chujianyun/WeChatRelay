@@ -46,6 +46,30 @@ pub struct RedactionEntry {
     pub placeholder: String,
     pub original: String,
     pub category: String,
+    #[serde(default)]
+    pub excluded: bool,
+    #[serde(default)]
+    pub hit_count: usize,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct RestoreResult {
+    pub restored_text: String,
+    pub replaced_count: usize,
+    pub remaining_placeholders: Vec<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct InboxImportError {
+    pub file_name: String,
+    pub failed_path: PathBuf,
+    pub error: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct InboxConsumeReport {
+    pub imported: Vec<ImportOutcome>,
+    pub failed: Vec<InboxImportError>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -102,6 +126,8 @@ pub struct AppSettings {
     pub auto_install_skill: bool,
     #[serde(default = "default_true")]
     pub auto_check_updates: bool,
+    #[serde(default)]
+    pub history_retention_days: u32,
 }
 
 fn default_true() -> bool {
@@ -120,6 +146,7 @@ impl Default for AppSettings {
             custom_redact_terms: Vec::new(),
             auto_install_skill: true,
             auto_check_updates: true,
+            history_retention_days: 0,
         }
     }
 }

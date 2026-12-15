@@ -1,39 +1,129 @@
 use anyhow::{anyhow, Result};
+use std::io::Read;
 use std::path::Path;
-use std::process::Command;
+use std::process::{Command, Output, Stdio};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::thread;
+use std::time::{Duration, Instant};
+
+pub const DEFAULT_OCR_TIMEOUT: Duration = Duration::from_secs(15);
 
 /// Cross-platform offline OCR using OS-native engines:
 /// - macOS: Apple Vision Framework (`VNRecognizeTextRequest`, zh-Hans + en-US)
 /// - Windows: WinRT `Windows.Media.Ocr.OcrEngine` via PowerShell
 pub fn recognize_image_text(image_path: &Path) -> Result<String> {
+    recognize_image_text_with_cancel(image_path, DEFAULT_OCR_TIMEOUT, None)
+}
+
+pub fn recognize_image_text_with_cancel(
+    image_path: &Path,
+    timeout: Duration,
+    cancel: Option<&AtomicBool>,
+) -> Result<String> {
+    if let Some(flag) = cancel {
+        if flag.load(Ordering::Relaxed) {
+            return Err(anyhow!("已取消离线 OCR 识别"));
+        }
+    }
     if !image_path.exists() {
         return Err(anyhow!("图片文件不存在: {}", image_path.display()));
     }
 
     #[cfg(target_os = "macos")]
     {
-        recognize_macos_vision(image_path)
+        recognize_macos_vision(image_path, timeout, cancel)
     }
 
     #[cfg(target_os = "windows")]
     {
-        recognize_windows_ocr(image_path)
+        recognize_windows_ocr(image_path, timeout, cancel)
     }
 
     #[cfg(not(any(target_os = "macos", target_os = "windows")))]
     {
+        let _ = (timeout, cancel);
         Err(anyhow!("当前平台暂未内置离线 OCR 引擎"))
     }
 }
 
+pub(crate) fn run_command_with_timeout(
+    mut cmd: Command,
+    timeout: Duration,
+    cancel: Option<&AtomicBool>,
+) -> Result<Output> {
+    let mut child = cmd
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()?;
+
+    let stdout_handle = child.stdout.take().map(|mut pipe| {
+        thread::spawn(move || {
+            let mut buf = Vec::new();
+            let _ = pipe.read_to_end(&mut buf);
+            buf
+        })
+    });
+    let stderr_handle = child.stderr.take().map(|mut pipe| {
+        thread::spawn(move || {
+            let mut buf = Vec::new();
+            let _ = pipe.read_to_end(&mut buf);
+            buf
+        })
+    });
+
+    let start = Instant::now();
+    let status = loop {
+        if let Some(flag) = cancel {
+            if flag.load(Ordering::Relaxed) {
+                let _ = child.kill();
+                let _ = child.wait();
+                return Err(anyhow!("已取消离线 OCR 识别"));
+            }
+        }
+        match child.try_wait()? {
+            Some(status) => break status,
+            None => {
+                if start.elapsed() >= timeout {
+                    let _ = child.kill();
+                    let _ = child.wait();
+                    return Err(anyhow!(
+                        "离线 OCR 超时（单张超过 {} 秒），已中止该图片识别",
+                        timeout.as_secs()
+                    ));
+                }
+                thread::sleep(Duration::from_millis(50));
+            }
+        }
+    };
+
+    let stdout = stdout_handle
+        .and_then(|h| h.join().ok())
+        .unwrap_or_default();
+    let stderr = stderr_handle
+        .and_then(|h| h.join().ok())
+        .unwrap_or_default();
+
+    Ok(Output {
+        status,
+        stdout,
+        stderr,
+    })
+}
+
 #[cfg(target_os = "macos")]
-fn recognize_macos_vision(image_path: &Path) -> Result<String> {
+fn recognize_macos_vision(
+    image_path: &Path,
+    timeout: Duration,
+    cancel: Option<&AtomicBool>,
+) -> Result<String> {
     // Prefer bundled compiled helper if available beside the executable
     if let Ok(exe) = std::env::current_exe() {
         if let Some(dir) = exe.parent() {
             let helper = dir.join("wechat-relay-vision-ocr");
             if helper.exists() {
-                let output = Command::new(helper).arg(image_path).output()?;
+                let mut cmd = Command::new(helper);
+                cmd.arg(image_path);
+                let output = run_command_with_timeout(cmd, timeout, cancel)?;
                 if output.status.success() {
                     return Ok(String::from_utf8_lossy(&output.stdout).trim().to_string());
                 }
@@ -67,12 +157,9 @@ let lines = (request.results ?? []).compactMap { $0.topCandidates(1).first?.stri
 print(lines.joined(separator: "\n"))
 "#;
 
-    let output = Command::new("swift")
-        .arg("-e")
-        .arg(script)
-        .arg("--")
-        .arg(image_path)
-        .output()?;
+    let mut cmd = Command::new("swift");
+    cmd.arg("-e").arg(script).arg("--").arg(image_path);
+    let output = run_command_with_timeout(cmd, timeout, cancel)?;
 
     if !output.status.success() {
         let err = String::from_utf8_lossy(&output.stderr);
@@ -83,7 +170,11 @@ print(lines.joined(separator: "\n"))
 }
 
 #[cfg(target_os = "windows")]
-fn recognize_windows_ocr(image_path: &Path) -> Result<String> {
+fn recognize_windows_ocr(
+    image_path: &Path,
+    timeout: Duration,
+    cancel: Option<&AtomicBool>,
+) -> Result<String> {
     let ps_script = r#"
 param([string]$Path)
 Add-Type -AssemblyName System.Runtime.WindowsRuntime
@@ -110,16 +201,16 @@ $result = Await ($engine.RecognizeAsync($bitmap)) ([Windows.Media.Ocr.OcrResult]
 Write-Output $result.Text
 "#;
 
-    let output = Command::new("powershell")
-        .args([
-            "-NoProfile",
-            "-NonInteractive",
-            "-Command",
-            ps_script,
-            "-Path",
-            &image_path.to_string_lossy(),
-        ])
-        .output()?;
+    let mut cmd = Command::new("powershell");
+    cmd.args([
+        "-NoProfile",
+        "-NonInteractive",
+        "-Command",
+        ps_script,
+        "-Path",
+        &image_path.to_string_lossy(),
+    ]);
+    let output = run_command_with_timeout(cmd, timeout, cancel)?;
 
     if !output.status.success() {
         let err = String::from_utf8_lossy(&output.stderr);

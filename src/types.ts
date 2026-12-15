@@ -22,6 +22,29 @@ export interface RedactionEntry {
   placeholder: string;
   original: string;
   category: string;
+  excluded: boolean;
+  hit_count: number;
+}
+
+export interface RestoreResult {
+  restored_text: string;
+  replaced_count: number;
+  remaining_placeholders: string[];
+}
+
+export interface InboxImportError {
+  file_name: string;
+  failed_path: string;
+  error: string;
+}
+
+export interface CliInstallStatus {
+  in_path: boolean;
+  resolved_path: string | null;
+  bundled_path: string | null;
+  installed_path: string | null;
+  local_bin_in_path: boolean;
+  path_hint: string | null;
 }
 
 export interface ChatBatch {
@@ -68,6 +91,7 @@ export interface AppSettings {
   custom_redact_terms: string[];
   auto_install_skill: boolean;
   auto_check_updates: boolean;
+  history_retention_days: number;
 }
 
 export interface UpdateCheckResult {

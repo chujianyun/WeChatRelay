@@ -2,17 +2,22 @@ import AppKit
 import Foundation
 import UniformTypeIdentifiers
 
+private struct SharedRelaySettings: Decodable {
+    let auto_redact_on_import: Bool?
+}
+
 @MainActor
 final class ShareViewController: NSViewController {
+    private let mainBundleId = "xyz.wumingai.wechatrelay"
     private let iconView = NSImageView()
     private let titleLabel = NSTextField(labelWithString: "正在提取微信聊天记录…")
-    private let detailLabel = NSTextField(wrappingLabelWithString: "即将生成 Markdown 并复制到剪贴板")
+    private let detailLabel = NSTextField(wrappingLabelWithString: "即将送入 WeChatRelay 处理")
     private let workbenchButton = NSButton(title: "打开工作台（脱敏）", target: nil, action: nil)
     private let closeButton = NSButton(title: "完成", target: nil, action: nil)
     private var autoDismissTask: Task<Void, Never>?
 
     override func loadView() {
-        let container = NSView(frame: NSRect(x: 0, y: 0, width: 380, height: 132))
+        let container = NSView(frame: NSRect(x: 0, y: 0, width: 396, height: 138))
         container.wantsLayer = true
 
         iconView.translatesAutoresizingMaskIntoConstraints = false
@@ -71,7 +76,7 @@ final class ShareViewController: NSViewController {
         ])
 
         self.view = container
-        self.preferredContentSize = NSSize(width: 380, height: 132)
+        self.preferredContentSize = NSSize(width: 396, height: 138)
     }
 
     override func viewDidAppear() {
@@ -88,13 +93,26 @@ final class ShareViewController: NSViewController {
 
     @objc private func openWorkbench() {
         autoDismissTask?.cancel()
-        let bundleId = "xyz.wumingai.wechatrelay"
-        if let appURL = NSWorkspace.shared.urlForApplication(withBundleIdentifier: bundleId) {
+        if let appURL = NSWorkspace.shared.urlForApplication(withBundleIdentifier: mainBundleId) {
             let config = NSWorkspace.OpenConfiguration()
             config.activates = true
             NSWorkspace.shared.openApplication(at: appURL, configuration: config)
         }
         extensionContext?.completeRequest(returningItems: nil, completionHandler: nil)
+    }
+
+    private func isMainAppRunning() -> Bool {
+        !NSRunningApplication.runningApplications(withBundleIdentifier: mainBundleId).isEmpty
+    }
+
+    private func isAutoRedactEnabled() -> Bool {
+        guard let root = try? sharedRelayRootDirectory() else { return false }
+        let settingsURL = root.appendingPathComponent("settings.json")
+        guard let data = try? Data(contentsOf: settingsURL),
+              let decoded = try? JSONDecoder().decode(SharedRelaySettings.self, from: data) else {
+            return false
+        }
+        return decoded.auto_redact_on_import ?? false
     }
 
     private func handleIncomingItems() async {
@@ -110,7 +128,6 @@ final class ShareViewController: NSViewController {
 
         do {
             let inbox = try sharedInboxDirectory()
-            let extractRoot = try sharedExtractedDirectory()
             var stagedFiles: [URL] = []
             var plainTexts: [String] = []
 
@@ -128,7 +145,32 @@ final class ShareViewController: NSViewController {
                 }
             }
 
-            // Format Markdown & immediately write to system clipboard (works even when main app is closed)
+            guard !stagedFiles.isEmpty || !plainTexts.isEmpty else {
+                throw RelayZipError.emptyArchive
+            }
+
+            let mainRunning = isMainAppRunning()
+            let autoRedact = isAutoRedactEnabled()
+
+            // When main app is running OR auto_redact_on_import is enabled,
+            // never overwrite clipboard with unredacted text and avoid redundant SharedExports extraction.
+            if mainRunning || autoRedact {
+                showHandedOffToWorkbench(mainRunning: mainRunning, autoRedact: autoRedact)
+                if mainRunning {
+                    autoDismissTask = Task { [weak self] in
+                        try? await Task.sleep(nanoseconds: 2_400_000_000)
+                        guard !Task.isCancelled else { return }
+                        self?.closeExtension()
+                    }
+                }
+                return
+            }
+
+            // Main app is closed AND auto-redact is off: keep zero-RAM direct clipboard formatting,
+            // and honestly label clipboard content as unredacted original text.
+            let extractRoot = try sharedExtractedDirectory()
+            cleanupStaleSharedExports(in: extractRoot, maxAgeSeconds: 24 * 3600)
+
             let formatted: (markdown: String, charCount: Int, attachmentCount: Int)
             if !stagedFiles.isEmpty {
                 let batchDir = extractRoot.appendingPathComponent(UUID().uuidString, isDirectory: true)
@@ -145,10 +187,8 @@ final class ShareViewController: NSViewController {
                     }
                 }
                 formatted = RelayMarkdownFormatter.formatFiles(extractedFiles)
-            } else if !plainTexts.isEmpty {
-                formatted = RelayMarkdownFormatter.formatPlainText(plainTexts.joined(separator: "\n\n"))
             } else {
-                throw RelayZipError.emptyArchive
+                formatted = RelayMarkdownFormatter.formatPlainText(plainTexts.joined(separator: "\n\n"))
             }
 
             let pasteboard = NSPasteboard.general
@@ -158,7 +198,7 @@ final class ShareViewController: NSViewController {
             let meta = formatted.attachmentCount > 0
                 ? "（\(formatted.charCount) 字 · \(formatted.attachmentCount) 附件）"
                 : "（\(formatted.charCount) 字）"
-            showSuccess(meta: meta)
+            showRawCopiedSuccess(meta: meta)
 
             autoDismissTask = Task { [weak self] in
                 try? await Task.sleep(nanoseconds: 3_600_000_000)
@@ -170,11 +210,34 @@ final class ShareViewController: NSViewController {
         }
     }
 
-    private func showSuccess(meta: String) {
+    private func showHandedOffToWorkbench(mainRunning: Bool, autoRedact: Bool) {
+        iconView.image = NSImage(
+            systemSymbolName: autoRedact ? "lock.shield.fill" : "checkmark.circle.fill",
+            accessibilityDescription: "已送入工作台"
+        )
+        iconView.contentTintColor = .systemGreen
+        if mainRunning {
+            titleLabel.stringValue = autoRedact
+                ? "已送入工作台处理（自动脱敏）"
+                : "正在由 WeChatRelay 整理…"
+            detailLabel.stringValue = autoRedact
+                ? "主程序正在本地整理并自动脱敏，完成后将更新剪贴板与 CLI。"
+                : "主程序正在本地整理聊天记录，完成后将更新剪贴板与 CLI。"
+            workbenchButton.isHidden = false
+            closeButton.isHidden = false
+        } else {
+            titleLabel.stringValue = "已送入工作台处理（自动脱敏）"
+            detailLabel.stringValue = "已开启导入自动脱敏，为保护隐私未复制原文。请点击「打开工作台（脱敏）」完成处理。"
+            workbenchButton.isHidden = false
+            closeButton.isHidden = false
+        }
+    }
+
+    private func showRawCopiedSuccess(meta: String) {
         iconView.image = NSImage(systemSymbolName: "checkmark.circle.fill", accessibilityDescription: "成功")
         iconView.contentTintColor = .systemGreen
-        titleLabel.stringValue = "已复制 Markdown 到剪贴板\(meta)"
-        detailLabel.stringValue = "可在任意智能体软件直接 ⌘V 粘贴，也可直接说：「根据刚才转发的微信聊天，帮我…」"
+        titleLabel.stringValue = "原文已复制（未脱敏）\(meta)"
+        detailLabel.stringValue = "可直接 ⌘V 粘贴；如需脱敏后再发给 AI，请点击「打开工作台（脱敏）」。"
         workbenchButton.isHidden = false
         closeButton.isHidden = false
     }
@@ -188,32 +251,45 @@ final class ShareViewController: NSViewController {
         closeButton.isHidden = false
     }
 
-    private func sharedInboxDirectory() throws -> URL {
+    private func sharedRelayRootDirectory() throws -> URL {
         let appSupport = try FileManager.default.url(
             for: .applicationSupportDirectory,
             in: .userDomainMask,
             appropriateFor: nil,
             create: true
         )
-        let inbox = appSupport
-            .appendingPathComponent("WeChatRelay", isDirectory: true)
-            .appendingPathComponent("inbox", isDirectory: true)
+        let root = appSupport.appendingPathComponent("WeChatRelay", isDirectory: true)
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        return root
+    }
+
+    private func sharedInboxDirectory() throws -> URL {
+        let inbox = try sharedRelayRootDirectory().appendingPathComponent("inbox", isDirectory: true)
         try FileManager.default.createDirectory(at: inbox, withIntermediateDirectories: true)
         return inbox
     }
 
     private func sharedExtractedDirectory() throws -> URL {
-        let appSupport = try FileManager.default.url(
-            for: .applicationSupportDirectory,
-            in: .userDomainMask,
-            appropriateFor: nil,
-            create: true
-        )
-        let dir = appSupport
-            .appendingPathComponent("WeChatRelay", isDirectory: true)
-            .appendingPathComponent("SharedExports", isDirectory: true)
+        let dir = try sharedRelayRootDirectory().appendingPathComponent("SharedExports", isDirectory: true)
         try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
         return dir
+    }
+
+    private func cleanupStaleSharedExports(in root: URL, maxAgeSeconds: TimeInterval) {
+        let fm = FileManager.default
+        guard let items = try? fm.contentsOfDirectory(
+            at: root,
+            includingPropertiesForKeys: [.contentModificationDateKey],
+            options: [.skipsHiddenFiles]
+        ) else { return }
+        let now = Date()
+        for item in items {
+            if let values = try? item.resourceValues(forKeys: [.contentModificationDateKey]),
+               let modified = values.contentModificationDate,
+               now.timeIntervalSince(modified) >= maxAgeSeconds {
+                try? fm.removeItem(at: item)
+            }
+        }
     }
 
     private func copySharedFile(from provider: NSItemProvider, into inbox: URL) async throws -> URL? {

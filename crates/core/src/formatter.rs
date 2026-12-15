@@ -1,9 +1,69 @@
-use crate::models::{AttachmentKind, ChatBatch, OutputFormat};
-use crate::redactor::apply_redaction;
+use crate::models::{AttachmentKind, ChatBatch, OutputFormat, RedactionEntry};
+use crate::redactor::{apply_redaction, apply_redaction_to_speaker};
 use chrono::Local;
+use std::path::Path;
 
 pub fn render_batch(batch: &ChatBatch, format: OutputFormat) -> String {
     render_batch_with_redaction(batch, format, batch.redacted)
+}
+
+pub fn collapse_home_prefix(raw_path: &str) -> String {
+    if let Some(home) = dirs::home_dir() {
+        let home_str = home.to_string_lossy();
+        let trimmed_home = home_str.trim_end_matches(['/', '\\']);
+        if !trimmed_home.is_empty() && raw_path.starts_with(trimmed_home) {
+            let rest = &raw_path[trimmed_home.len()..];
+            if rest.is_empty() || rest.starts_with('/') || rest.starts_with('\\') {
+                return format!("~{rest}");
+            }
+        }
+    }
+
+    // Generic fallback for POSIX `/Users/<user>/...` or `/home/<user>/...`
+    for prefix in ["/Users/", "/home/"] {
+        if let Some(after) = raw_path.strip_prefix(prefix) {
+            if let Some(slash_idx) = after.find('/') {
+                return format!("~{}", &after[slash_idx..]);
+            }
+            if !after.is_empty() {
+                return "~".to_string();
+            }
+        }
+    }
+
+    // Generic fallback for Windows `C:\Users\<user>\...` or `C:/Users/<user>/...`
+    let bytes = raw_path.as_bytes();
+    if bytes.len() > 10 && bytes[0].is_ascii_alphabetic() && bytes[1] == b':' {
+        let sep = bytes[2] as char;
+        if sep == '\\' || sep == '/' {
+            let rest = &raw_path[3..];
+            let lower = rest.to_ascii_lowercase();
+            if lower.starts_with("users\\") || lower.starts_with("users/") {
+                let after_users = &rest[6..];
+                if let Some(next_sep) = after_users.find(['\\', '/']) {
+                    return format!("~{}", &after_users[next_sep..]);
+                }
+                if !after_users.is_empty() {
+                    return "~".to_string();
+                }
+            }
+        }
+    }
+
+    raw_path.to_string()
+}
+
+pub fn format_attachment_path(
+    path: &Path,
+    use_redaction: bool,
+    entries: &[RedactionEntry],
+) -> String {
+    let raw = path.display().to_string();
+    if !use_redaction {
+        return raw;
+    }
+    let collapsed = collapse_home_prefix(&raw);
+    apply_redaction(&collapsed, entries)
 }
 
 pub fn render_batch_with_redaction(
@@ -14,6 +74,13 @@ pub fn render_batch_with_redaction(
     let maybe_redact = |s: &str| -> String {
         if use_redaction {
             apply_redaction(s, &batch.redaction_map)
+        } else {
+            s.to_string()
+        }
+    };
+    let maybe_redact_speaker = |s: &str| -> String {
+        if use_redaction {
+            apply_redaction_to_speaker(s, &batch.redaction_map)
         } else {
             s.to_string()
         }
@@ -50,9 +117,11 @@ pub fn render_batch_with_redaction(
                     let content = maybe_redact(&msg.content);
                     let block = match (&msg.speaker, &msg.timestamp) {
                         (Some(sp), Some(ts)) => {
-                            format!("**{}** `{}`\n{}", maybe_redact(sp), ts, content)
+                            format!("**{}** `{}`\n{}", maybe_redact_speaker(sp), ts, content)
                         }
-                        (Some(sp), None) => format!("**{}**\n{}", maybe_redact(sp), content),
+                        (Some(sp), None) => {
+                            format!("**{}**\n{}", maybe_redact_speaker(sp), content)
+                        }
                         (None, Some(ts)) => format!("`{}`\n{}", ts, content),
                         (None, None) => content,
                     };
@@ -72,7 +141,8 @@ pub fn render_batch_with_redaction(
                             return None;
                         }
                         let cleaned = maybe_redact(text).replace('\n', "\n> ");
-                        Some(format!("> **[图片 OCR · {}]**\n> {}", a.file_name, cleaned))
+                        let file_name = maybe_redact(&a.file_name);
+                        Some(format!("> **[图片 OCR · {}]**\n> {}", file_name, cleaned))
                     })
                     .collect();
                 if !ocr_blocks.is_empty() {
@@ -85,11 +155,9 @@ pub fn render_batch_with_redaction(
                     .attachments
                     .iter()
                     .map(|att| {
-                        format!(
-                            "- [{}] `{}`",
-                            att.kind.label_zh(),
-                            att.path.display()
-                        )
+                        let display_path =
+                            format_attachment_path(&att.path, use_redaction, &batch.redaction_map);
+                        format!("- [{}] `{}`", att.kind.label_zh(), display_path)
                     })
                     .collect();
                 sections.push(format!("---\n\n### 附件（本地路径）\n{}", lines.join("\n")));
@@ -117,7 +185,7 @@ pub fn render_batch_with_redaction(
                 let sp = msg
                     .speaker
                     .as_deref()
-                    .map(&maybe_redact)
+                    .map(&maybe_redact_speaker)
                     .unwrap_or_default();
                 let ts = msg.timestamp.as_deref().unwrap_or_default();
                 let body = maybe_redact(&msg.content);
@@ -142,7 +210,7 @@ pub fn render_batch_with_redaction(
                     for (att, text) in ocr_items {
                         out.push_str(&format!(
                             "    <item file=\"{}\">{}</item>\n",
-                            xml_escape(&att.file_name),
+                            xml_escape(&maybe_redact(&att.file_name)),
                             xml_escape(&maybe_redact(text))
                         ));
                     }
@@ -153,10 +221,13 @@ pub fn render_batch_with_redaction(
             if !batch.attachments.is_empty() {
                 out.push_str("  <attachments>\n");
                 for att in &batch.attachments {
+                    let display_path =
+                        format_attachment_path(&att.path, use_redaction, &batch.redaction_map);
                     out.push_str(&format!(
-                        "    <attachment kind=\"{}\" path=\"{}\" />\n",
+                        "    <attachment kind=\"{}\" name=\"{}\" path=\"{}\" />\n",
                         att.kind.label_zh(),
-                        xml_escape(&att.path.display().to_string())
+                        xml_escape(&maybe_redact(&att.file_name)),
+                        xml_escape(&display_path)
                     ));
                 }
                 out.push_str("  </attachments>\n");
@@ -169,8 +240,10 @@ pub fn render_batch_with_redaction(
             for msg in &selected_msgs {
                 let content = maybe_redact(&msg.content);
                 let line = match (&msg.speaker, &msg.timestamp) {
-                    (Some(sp), Some(ts)) => format!("{} {}\n{}", maybe_redact(sp), ts, content),
-                    (Some(sp), None) => format!("{}: {}", maybe_redact(sp), content),
+                    (Some(sp), Some(ts)) => {
+                        format!("{} {}\n{}", maybe_redact_speaker(sp), ts, content)
+                    }
+                    (Some(sp), None) => format!("{}: {}", maybe_redact_speaker(sp), content),
                     (None, Some(ts)) => format!("[{}] {}", ts, content),
                     (None, None) => content,
                 };
@@ -181,7 +254,11 @@ pub fn render_batch_with_redaction(
                 let lines: Vec<String> = batch
                     .attachments
                     .iter()
-                    .map(|att| format!("- [{}] {}", att.kind.label_zh(), att.path.display()))
+                    .map(|att| {
+                        let display_path =
+                            format_attachment_path(&att.path, use_redaction, &batch.redaction_map);
+                        format!("- [{}] {}", att.kind.label_zh(), display_path)
+                    })
                     .collect();
                 if !text.is_empty() {
                     text.push_str("\n\n---\n");

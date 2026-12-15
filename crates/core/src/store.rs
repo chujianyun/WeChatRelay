@@ -2,16 +2,21 @@ use crate::archive::{clean_text, ingest_paths};
 use crate::clipboard::write_clipboard;
 use crate::formatter::{estimate_tokens, render_batch};
 use crate::models::{
-    AppSettings, AttachmentKind, BatchSummary, ChatBatch, ImportOutcome, OutputFormat,
+    AppSettings, AttachmentKind, BatchSummary, ChatBatch, ImportOutcome, InboxConsumeReport,
+    InboxImportError, OutputFormat, RestoreResult,
 };
-use crate::ocr::recognize_image_text;
+use crate::ocr::{recognize_image_text_with_cancel, DEFAULT_OCR_TIMEOUT};
 use crate::parser::parse_transcript;
-use crate::redactor::{build_redaction_map, restore_redacted_text};
+use crate::redactor::{build_redaction_map, restore_redacted_text_detailed};
 use anyhow::{anyhow, Context, Result};
-use chrono::Utc;
+use chrono::{Duration as ChronoDuration, Utc};
 use std::fs;
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::time::{Duration, SystemTime};
 use uuid::Uuid;
+
+pub const SHARED_EXPORTS_MAX_AGE_SECS: u64 = 24 * 3600;
 
 #[derive(Debug, Clone)]
 pub struct RelayStore {
@@ -46,6 +51,29 @@ impl RelayStore {
         self.root.join("settings.json")
     }
 
+    fn is_default_store(&self) -> bool {
+        default_data_dir()
+            .map(|d| d == self.root)
+            .unwrap_or(false)
+    }
+
+    #[cfg(target_os = "macos")]
+    fn share_extension_data_dir(&self) -> Option<PathBuf> {
+        if !self.is_default_store() {
+            return None;
+        }
+        let home = dirs::home_dir()?;
+        Some(
+            home.join("Library")
+                .join("Containers")
+                .join("xyz.wumingai.wechatrelay.ShareExtension")
+                .join("Data")
+                .join("Library")
+                .join("Application Support")
+                .join("WeChatRelay"),
+        )
+    }
+
     pub fn load_settings(&self) -> AppSettings {
         let path = self.settings_path();
         fs::read_to_string(path)
@@ -56,8 +84,73 @@ impl RelayStore {
 
     pub fn save_settings(&self, settings: &AppSettings) -> Result<()> {
         let json = serde_json::to_string_pretty(settings)?;
-        fs::write(self.settings_path(), json)?;
+        fs::write(self.settings_path(), &json)?;
+        self.sync_settings_to_share_extension(&json);
         Ok(())
+    }
+
+    pub fn sync_settings_mirror(&self) {
+        let settings = self.load_settings();
+        if let Ok(json) = serde_json::to_string_pretty(&settings) {
+            self.sync_settings_to_share_extension(&json);
+        }
+    }
+
+    fn sync_settings_to_share_extension(&self, _json: &str) {
+        #[cfg(target_os = "macos")]
+        if let Some(ext_dir) = self.share_extension_data_dir() {
+            if fs::create_dir_all(&ext_dir).is_ok() {
+                let _ = fs::write(ext_dir.join("settings.json"), _json);
+            }
+        }
+    }
+
+    /// Removes stale temporary directories/files under `SharedExports/`.
+    /// Passing `max_age_secs == 0` removes all entries immediately.
+    pub fn cleanup_shared_exports(&self, max_age_secs: u64) -> usize {
+        let mut dirs_to_clean = vec![self.root.join("SharedExports")];
+        #[cfg(target_os = "macos")]
+        if let Some(ext_dir) = self.share_extension_data_dir() {
+            dirs_to_clean.push(ext_dir.join("SharedExports"));
+        }
+
+        let now = SystemTime::now();
+        let max_age = Duration::from_secs(max_age_secs);
+        let mut removed = 0usize;
+
+        for dir in dirs_to_clean {
+            if !dir.exists() {
+                continue;
+            }
+            let Ok(entries) = fs::read_dir(&dir) else {
+                continue;
+            };
+            for entry in entries.flatten() {
+                let path = entry.path();
+                let should_remove = if max_age_secs == 0 {
+                    true
+                } else {
+                    entry
+                        .metadata()
+                        .ok()
+                        .and_then(|m| m.modified().ok())
+                        .and_then(|mtime| now.duration_since(mtime).ok())
+                        .map(|age| age >= max_age)
+                        .unwrap_or(false)
+                };
+                if should_remove {
+                    let res = if path.is_dir() {
+                        fs::remove_dir_all(&path)
+                    } else {
+                        fs::remove_file(&path)
+                    };
+                    if res.is_ok() {
+                        removed += 1;
+                    }
+                }
+            }
+        }
+        removed
     }
 
     pub fn import_paths(
@@ -80,7 +173,13 @@ impl RelayStore {
         let batch_dir = self.batches_dir().join(&batch_id);
         let files_dir = batch_dir.join("files");
 
-        let payload = ingest_paths(paths, &files_dir)?;
+        let payload = match ingest_paths(paths, &files_dir) {
+            Ok(p) => p,
+            Err(err) => {
+                let _ = fs::remove_dir_all(&batch_dir);
+                return Err(err);
+            }
+        };
         let messages = parse_transcript(&payload.raw_text);
 
         let inferred_title = title.unwrap_or_else(|| {
@@ -113,7 +212,9 @@ impl RelayStore {
         if settings.auto_ocr_images {
             for att in &mut batch.attachments {
                 if att.kind == AttachmentKind::Image {
-                    if let Ok(text) = recognize_image_text(&att.path) {
+                    if let Ok(text) =
+                        recognize_image_text_with_cancel(&att.path, DEFAULT_OCR_TIMEOUT, None)
+                    {
                         if !text.trim().is_empty() {
                             att.ocr_text = Some(text);
                         }
@@ -131,7 +232,11 @@ impl RelayStore {
         batch.redacted = should_redact;
 
         self.save_batch(&batch)?;
-        self.finalize_outcome(batch, settings.default_format, sync_clipboard && settings.auto_copy_markdown)
+        self.finalize_outcome(
+            batch,
+            settings.default_format,
+            sync_clipboard && settings.auto_copy_markdown,
+        )
     }
 
     pub fn import_plain_text(
@@ -176,7 +281,11 @@ impl RelayStore {
         batch.redacted = override_redact.unwrap_or(settings.auto_redact_on_import);
 
         self.save_batch(&batch)?;
-        self.finalize_outcome(batch, settings.default_format, sync_clipboard && settings.auto_copy_markdown)
+        self.finalize_outcome(
+            batch,
+            settings.default_format,
+            sync_clipboard && settings.auto_copy_markdown,
+        )
     }
 
     pub fn save_batch(&self, batch: &ChatBatch) -> Result<()> {
@@ -189,8 +298,8 @@ impl RelayStore {
 
     pub fn get_batch(&self, batch_id: &str) -> Result<ChatBatch> {
         let path = self.batches_dir().join(batch_id).join("batch.json");
-        let content = fs::read_to_string(&path)
-            .with_context(|| format!("找不到批次: {batch_id}"))?;
+        let content =
+            fs::read_to_string(&path).with_context(|| format!("找不到批次: {batch_id}"))?;
         let batch: ChatBatch = serde_json::from_str(&content)?;
         Ok(batch)
     }
@@ -238,11 +347,73 @@ impl RelayStore {
     }
 
     pub fn delete_batch(&self, batch_id: &str) -> Result<()> {
+        if let Ok(batch) = self.get_batch(batch_id) {
+            if let Some(src) = batch.source_dir {
+                if src
+                    .components()
+                    .any(|c| c.as_os_str() == "SharedExports")
+                    && src.exists()
+                {
+                    let _ = fs::remove_dir_all(&src);
+                }
+            }
+        }
         let dir = self.batches_dir().join(batch_id);
         if dir.exists() {
             fs::remove_dir_all(dir)?;
         }
+        self.cleanup_shared_exports(SHARED_EXPORTS_MAX_AGE_SECS);
         Ok(())
+    }
+
+    pub fn rename_batch(&self, batch_id: &str, new_title: &str) -> Result<ChatBatch> {
+        let trimmed = new_title.trim();
+        if trimmed.is_empty() {
+            return Err(anyhow!("批次名称不能为空"));
+        }
+        let mut batch = self.get_batch(batch_id)?;
+        batch.title = trimmed.to_string();
+        self.save_batch(&batch)?;
+        Ok(batch)
+    }
+
+    pub fn clear_all_batches(&self) -> Result<usize> {
+        let mut removed = 0usize;
+        for entry in fs::read_dir(self.batches_dir())? {
+            let entry = entry?;
+            let path = entry.path();
+            if path.is_dir() {
+                if fs::remove_dir_all(&path).is_ok() {
+                    removed += 1;
+                }
+            }
+        }
+        self.cleanup_shared_exports(0);
+        Ok(removed)
+    }
+
+    pub fn prune_expired_batches(&self) -> Result<usize> {
+        let settings = self.load_settings();
+        if settings.history_retention_days == 0 {
+            return Ok(0);
+        }
+        let cutoff = Utc::now() - ChronoDuration::days(settings.history_retention_days as i64);
+        let mut removed = 0usize;
+        for entry in fs::read_dir(self.batches_dir())? {
+            let entry = entry?;
+            let meta_path = entry.path().join("batch.json");
+            if !meta_path.is_file() {
+                continue;
+            }
+            if let Ok(raw) = fs::read_to_string(&meta_path) {
+                if let Ok(batch) = serde_json::from_str::<ChatBatch>(&raw) {
+                    if batch.created_at < cutoff && fs::remove_dir_all(entry.path()).is_ok() {
+                        removed += 1;
+                    }
+                }
+            }
+        }
+        Ok(removed)
     }
 
     pub fn set_redacted(
@@ -260,7 +431,74 @@ impl RelayStore {
         );
         batch.redacted = redacted;
         self.save_batch(&batch)?;
-        self.finalize_outcome(batch, settings.default_format, sync_clipboard && settings.auto_copy_markdown)
+        self.finalize_outcome(
+            batch,
+            settings.default_format,
+            sync_clipboard && settings.auto_copy_markdown,
+        )
+    }
+
+    pub fn toggle_redaction_entry(
+        &self,
+        batch_id: &str,
+        placeholder: &str,
+        excluded: bool,
+        sync_clipboard: bool,
+    ) -> Result<ImportOutcome> {
+        let settings = self.load_settings();
+        let mut batch = self.get_batch(batch_id)?;
+        let mut found = false;
+        for entry in &mut batch.redaction_map {
+            if entry.placeholder == placeholder {
+                entry.excluded = excluded;
+                found = true;
+                break;
+            }
+        }
+        if !found {
+            return Err(anyhow!("未找到脱敏映射条目: {placeholder}"));
+        }
+        self.save_batch(&batch)?;
+        self.finalize_outcome(
+            batch,
+            settings.default_format,
+            sync_clipboard && settings.auto_copy_markdown,
+        )
+    }
+
+    pub fn add_custom_redact_term(
+        &self,
+        batch_id: Option<&str>,
+        term: &str,
+        sync_clipboard: bool,
+    ) -> Result<Option<ImportOutcome>> {
+        let trimmed = term.trim();
+        if trimmed.is_empty() {
+            return Err(anyhow!("自定义敏感词不能为空"));
+        }
+        let mut settings = self.load_settings();
+        if !settings.custom_redact_terms.iter().any(|t| t == trimmed) {
+            settings.custom_redact_terms.push(trimmed.to_string());
+            self.save_settings(&settings)?;
+        }
+
+        if let Some(id) = batch_id {
+            let mut batch = self.get_batch(id)?;
+            batch.redaction_map = build_redaction_map(
+                &batch,
+                settings.redact_speakers,
+                &settings.custom_redact_terms,
+            );
+            self.save_batch(&batch)?;
+            let outcome = self.finalize_outcome(
+                batch,
+                settings.default_format,
+                sync_clipboard && settings.auto_copy_markdown,
+            )?;
+            Ok(Some(outcome))
+        } else {
+            Ok(None)
+        }
     }
 
     pub fn set_message_selected(
@@ -276,7 +514,11 @@ impl RelayStore {
             msg.selected = selected;
         }
         self.save_batch(&batch)?;
-        self.finalize_outcome(batch, settings.default_format, sync_clipboard && settings.auto_copy_markdown)
+        self.finalize_outcome(
+            batch,
+            settings.default_format,
+            sync_clipboard && settings.auto_copy_markdown,
+        )
     }
 
     pub fn set_prompt_prefix(
@@ -289,7 +531,11 @@ impl RelayStore {
         let mut batch = self.get_batch(batch_id)?;
         batch.prompt_prefix = prompt_prefix.filter(|s| !s.trim().is_empty());
         self.save_batch(&batch)?;
-        self.finalize_outcome(batch, settings.default_format, sync_clipboard && settings.auto_copy_markdown)
+        self.finalize_outcome(
+            batch,
+            settings.default_format,
+            sync_clipboard && settings.auto_copy_markdown,
+        )
     }
 
     pub fn run_ocr_for_batch(
@@ -297,17 +543,54 @@ impl RelayStore {
         batch_id: &str,
         sync_clipboard: bool,
     ) -> Result<ImportOutcome> {
+        self.run_ocr_for_batch_with_cancel(batch_id, sync_clipboard, None)
+    }
+
+    pub fn run_ocr_for_batch_with_cancel(
+        &self,
+        batch_id: &str,
+        sync_clipboard: bool,
+        cancel: Option<&AtomicBool>,
+    ) -> Result<ImportOutcome> {
         let settings = self.load_settings();
         let mut batch = self.get_batch(batch_id)?;
+        let mut attempted = 0usize;
+        let mut succeeded = 0usize;
+        let mut last_error: Option<String> = None;
+
         for att in &mut batch.attachments {
+            if let Some(flag) = cancel {
+                if flag.load(Ordering::Relaxed) {
+                    return Err(anyhow!("已取消离线 OCR 识别"));
+                }
+            }
             if att.kind == AttachmentKind::Image && att.ocr_text.is_none() {
-                if let Ok(text) = recognize_image_text(&att.path) {
-                    if !text.trim().is_empty() {
-                        att.ocr_text = Some(text);
+                attempted += 1;
+                match recognize_image_text_with_cancel(&att.path, DEFAULT_OCR_TIMEOUT, cancel) {
+                    Ok(text) => {
+                        succeeded += 1;
+                        if !text.trim().is_empty() {
+                            att.ocr_text = Some(text);
+                        }
+                    }
+                    Err(err) => {
+                        if let Some(flag) = cancel {
+                            if flag.load(Ordering::Relaxed) {
+                                return Err(anyhow!("已取消离线 OCR 识别"));
+                            }
+                        }
+                        last_error = Some(err.to_string());
                     }
                 }
             }
         }
+
+        if attempted > 0 && succeeded == 0 {
+            if let Some(err) = last_error {
+                return Err(anyhow!("{err}"));
+            }
+        }
+
         batch.include_ocr = true;
         batch.redaction_map = build_redaction_map(
             &batch,
@@ -315,7 +598,11 @@ impl RelayStore {
             &settings.custom_redact_terms,
         );
         self.save_batch(&batch)?;
-        self.finalize_outcome(batch, settings.default_format, sync_clipboard && settings.auto_copy_markdown)
+        self.finalize_outcome(
+            batch,
+            settings.default_format,
+            sync_clipboard && settings.auto_copy_markdown,
+        )
     }
 
     pub fn merge_batches(
@@ -342,32 +629,38 @@ impl RelayStore {
             &settings.custom_redact_terms,
         );
         self.save_batch(&target)?;
-        self.finalize_outcome(target, settings.default_format, sync_clipboard && settings.auto_copy_markdown)
+        self.finalize_outcome(
+            target,
+            settings.default_format,
+            sync_clipboard && settings.auto_copy_markdown,
+        )
     }
 
     pub fn restore_text(&self, batch_id: &str, text: &str) -> Result<String> {
+        Ok(self.restore_text_detailed(batch_id, text)?.restored_text)
+    }
+
+    pub fn restore_text_detailed(&self, batch_id: &str, text: &str) -> Result<RestoreResult> {
         let batch = self.get_batch(batch_id)?;
-        Ok(restore_redacted_text(text, &batch.redaction_map))
+        Ok(restore_redacted_text_detailed(text, &batch.redaction_map))
     }
 
     /// Scans the shared `inbox/` folder (and macOS sandboxed ShareExtension container inbox)
     /// for files dropped by macOS ShareExtension or Windows ShareTarget.
     pub fn consume_inbox(&self, sync_clipboard: bool) -> Result<Vec<ImportOutcome>> {
-        let mut outcomes = Vec::new();
+        Ok(self.consume_inbox_detailed(sync_clipboard)?.imported)
+    }
+
+    /// Detailed inbox consumption that isolates broken files into `inbox/failed/`
+    /// with an `.error.txt` sidecar so they never trigger an infinite retry loop.
+    pub fn consume_inbox_detailed(&self, sync_clipboard: bool) -> Result<InboxConsumeReport> {
+        let mut imported = Vec::new();
+        let mut failed = Vec::new();
         let mut inbox_dirs = vec![self.inbox_dir()];
 
         #[cfg(target_os = "macos")]
-        if let Some(home) = dirs::home_dir() {
-            let ext_inbox = home
-                .join("Library")
-                .join("Containers")
-                .join("xyz.wumingai.wechatrelay.ShareExtension")
-                .join("Data")
-                .join("Library")
-                .join("Application Support")
-                .join("WeChatRelay")
-                .join("inbox");
-            inbox_dirs.push(ext_inbox);
+        if let Some(ext_dir) = self.share_extension_data_dir() {
+            inbox_dirs.push(ext_dir.join("inbox"));
         }
 
         let mut pending: Vec<PathBuf> = Vec::new();
@@ -393,12 +686,52 @@ impl RelayStore {
         pending.sort();
 
         for path in pending {
-            if let Ok(outcome) = self.import_paths(&[path.clone()], None, None, sync_clipboard) {
-                let _ = fs::remove_file(&path);
-                outcomes.push(outcome);
+            match self.import_paths(&[path.clone()], None, None, sync_clipboard) {
+                Ok(outcome) => {
+                    let _ = fs::remove_file(&path);
+                    imported.push(outcome);
+                }
+                Err(err) => {
+                    let file_name = path
+                        .file_name()
+                        .and_then(|n| n.to_str())
+                        .unwrap_or("unknown")
+                        .to_string();
+                    let failed_dir = path
+                        .parent()
+                        .unwrap_or(&self.inbox_dir())
+                        .join("failed");
+                    let _ = fs::create_dir_all(&failed_dir);
+                    let mut dest = failed_dir.join(&file_name);
+                    if dest.exists() {
+                        let ts = Utc::now().format("%Y%m%d-%H%M%S");
+                        dest = failed_dir.join(format!("{ts}-{file_name}"));
+                    }
+                    if fs::rename(&path, &dest).is_err() {
+                        if fs::copy(&path, &dest).is_ok() {
+                            let _ = fs::remove_file(&path);
+                        }
+                    }
+                    let err_msg = err.to_string();
+                    let err_note_path = PathBuf::from(format!("{}.error.txt", dest.display()));
+                    let _ = fs::write(
+                        &err_note_path,
+                        format!("time: {}\nfile: {}\nerror: {}\n", Utc::now().to_rfc3339(), file_name, err_msg),
+                    );
+                    failed.push(InboxImportError {
+                        file_name,
+                        failed_path: dest,
+                        error: err_msg,
+                    });
+                }
             }
         }
-        Ok(outcomes)
+
+        if !imported.is_empty() {
+            self.cleanup_shared_exports(SHARED_EXPORTS_MAX_AGE_SECS);
+        }
+
+        Ok(InboxConsumeReport { imported, failed })
     }
 
     fn finalize_outcome(
@@ -419,7 +752,11 @@ impl RelayStore {
         let summary_line = if batch.attachments.is_empty() {
             format!(
                 "{}（{} 字 · 约 {} tokens · {}）",
-                if copied { "已自动复制 Markdown" } else { "已就绪" },
+                if copied {
+                    "已自动复制 Markdown"
+                } else {
+                    "已就绪"
+                },
                 rendered.chars().count(),
                 tokens,
                 status
@@ -427,7 +764,11 @@ impl RelayStore {
         } else {
             format!(
                 "{}（{} 字 · {} 个附件 · 约 {} tokens · {}）",
-                if copied { "已自动复制 Markdown" } else { "已就绪" },
+                if copied {
+                    "已自动复制 Markdown"
+                } else {
+                    "已就绪"
+                },
                 rendered.chars().count(),
                 batch.attachments.len(),
                 tokens,

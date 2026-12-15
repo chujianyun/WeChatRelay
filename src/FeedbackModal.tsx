@@ -127,6 +127,7 @@ export const FeedbackModal: React.FC<FeedbackModalProps> = ({
   const [contact, setContact] = useState("");
   const [hasSavedContact, setHasSavedContact] = useState(false);
   const [screenshots, setScreenshots] = useState<string[]>([]);
+  const [capturing, setCapturing] = useState(false);
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState("");
   const [dragOver, setDragOver] = useState(false);
@@ -142,6 +143,7 @@ export const FeedbackModal: React.FC<FeedbackModalProps> = ({
       setHasSavedContact(Boolean(remembered));
       setError("");
       setSubmitting(false);
+      setCapturing(false);
       setZoomSrc(null);
       setScreenshots(initialScreenshots.slice(0, MAX_SCREENSHOTS));
       setTimeout(() => textareaRef.current?.focus(), 60);
@@ -189,6 +191,21 @@ export const FeedbackModal: React.FC<FeedbackModalProps> = ({
     }
     if (encoded.length > 0) {
       setScreenshots((prev) => [...prev, ...encoded].slice(0, MAX_SCREENSHOTS));
+    }
+  };
+
+  const handleCaptureWindow = async () => {
+    if (capturing || screenshots.length >= MAX_SCREENSHOTS) return;
+    setCapturing(true);
+    try {
+      const shot = await captureCurrentScreen();
+      if (shot) {
+        setScreenshots((prev) => [...prev, shot].slice(0, MAX_SCREENSHOTS));
+      } else {
+        setError("截取当前窗口失败，可手动粘贴或拖入截图");
+      }
+    } finally {
+      setCapturing(false);
     }
   };
 
@@ -246,17 +263,7 @@ export const FeedbackModal: React.FC<FeedbackModalProps> = ({
   return (
     <div
       data-feedback-ignore="1"
-      style={{
-        position: "fixed",
-        inset: 0,
-        zIndex: 9999,
-        background: "rgba(15, 23, 42, 0.42)",
-        backdropFilter: "blur(3px)",
-        display: "flex",
-        alignItems: "center",
-        justifyContent: "center",
-        padding: 20,
-      }}
+      className="modal-backdrop"
       onClick={(e) => {
         if (e.target === e.currentTarget && !submitting) onClose();
       }}
@@ -265,32 +272,10 @@ export const FeedbackModal: React.FC<FeedbackModalProps> = ({
         role="dialog"
         aria-modal="true"
         aria-labelledby="wuming-feedback-title"
-        style={{
-          width: "100%",
-          maxWidth: 480,
-          background: "#ffffff",
-          color: "#1f2329",
-          borderRadius: 16,
-          boxShadow: "0 20px 60px rgba(0, 0, 0, 0.22)",
-          overflow: "hidden",
-          fontFamily:
-            '-apple-system, BlinkMacSystemFont, "SF Pro Text", "PingFang SC", "Microsoft YaHei", sans-serif',
-        }}
+        className="modal-card"
       >
-        {/* Header */}
-        <div
-          style={{
-            display: "flex",
-            alignItems: "center",
-            justifyContent: "space-between",
-            padding: "16px 20px 12px",
-            borderBottom: "1px solid #f0f1f5",
-          }}
-        >
-          <div
-            id="wuming-feedback-title"
-            style={{ fontSize: 16, fontWeight: 600, color: "#111827" }}
-          >
+        <div className="modal-header">
+          <div id="wuming-feedback-title" className="modal-title">
             问题反馈
           </div>
           <button
@@ -298,29 +283,15 @@ export const FeedbackModal: React.FC<FeedbackModalProps> = ({
             aria-label="关闭"
             disabled={submitting}
             onClick={onClose}
-            style={{
-              width: 28,
-              height: 28,
-              border: "none",
-              background: "transparent",
-              borderRadius: 8,
-              color: "#6b7280",
-              fontSize: 18,
-              lineHeight: 1,
-              cursor: "pointer",
-              display: "inline-flex",
-              alignItems: "center",
-              justifyContent: "center",
-            }}
+            className="icon-btn"
           >
             ×
           </button>
         </div>
 
-        {/* Body */}
-        <div style={{ padding: "14px 20px 18px", display: "flex", flexDirection: "column", gap: 14 }}>
-          <p style={{ margin: 0, fontSize: 13, lineHeight: 1.6, color: "#6b7280" }}>
-            如果您在使用过程中遇到任何问题，请随时反馈给我们。您的反馈将帮助我们不断改进和优化产品。
+        <div className="modal-body">
+          <p className="modal-desc">
+            如果您在使用过程中遇到任何问题，请随时反馈给我们。默认不会自动截取屏幕内容。
           </p>
 
           <textarea
@@ -333,21 +304,7 @@ export const FeedbackModal: React.FC<FeedbackModalProps> = ({
             placeholder="请描述您遇到的问题、复现步骤或改进建议..."
             rows={5}
             maxLength={5000}
-            style={{
-              width: "100%",
-              boxSizing: "border-box",
-              resize: "vertical",
-              minHeight: 108,
-              padding: "10px 12px",
-              fontSize: 13.5,
-              lineHeight: 1.6,
-              color: "#111827",
-              background: "#ffffff",
-              border: "1.5px solid #22c55e",
-              borderRadius: 10,
-              outline: "none",
-              fontFamily: "inherit",
-            }}
+            className="field-textarea"
           />
 
           <div style={{ display: "flex", flexDirection: "column", gap: 5 }}>
@@ -357,30 +314,9 @@ export const FeedbackModal: React.FC<FeedbackModalProps> = ({
               onChange={(e) => setContact(e.target.value)}
               placeholder="联系方式（选填，微信或邮箱，填一次后续自动记住）"
               maxLength={120}
-              style={{
-                width: "100%",
-                boxSizing: "border-box",
-                height: 36,
-                padding: "0 12px",
-                fontSize: 13,
-                color: "#111827",
-                background: "#f9fafb",
-                border: "1px solid #e5e7eb",
-                borderRadius: 8,
-                outline: "none",
-                fontFamily: "inherit",
-              }}
+              className="field-input"
             />
-            <div
-              style={{
-                display: "flex",
-                alignItems: "center",
-                justifyContent: "space-between",
-                fontSize: 11.5,
-                color: "#6b7280",
-                paddingLeft: 2,
-              }}
-            >
+            <div className="field-hint-row">
               <span>
                 {hasSavedContact && contact.trim()
                   ? "已自动填入上次保存的联系方式，可直接修改或清空"
@@ -389,19 +325,11 @@ export const FeedbackModal: React.FC<FeedbackModalProps> = ({
               {contact.trim() && (
                 <button
                   type="button"
+                  className="link-btn"
                   onClick={() => {
                     setContact("");
                     setHasSavedContact(false);
                     saveContact("");
-                  }}
-                  style={{
-                    border: "none",
-                    background: "transparent",
-                    color: "#6b7280",
-                    fontSize: 11.5,
-                    cursor: "pointer",
-                    padding: "0 2px",
-                    textDecoration: "underline",
                   }}
                 >
                   清空
@@ -411,57 +339,39 @@ export const FeedbackModal: React.FC<FeedbackModalProps> = ({
           </div>
 
           <div>
-            <div style={{ fontSize: 13, fontWeight: 500, color: "#374151", marginBottom: 8 }}>
-              屏幕截图（最多 {MAX_SCREENSHOTS} 张）：
-            </div>
-            <div style={{ display: "flex", gap: 10, flexWrap: "wrap" }}>
-              {screenshots.map((src, idx) => (
-                <div
-                  key={idx}
-                  style={{
-                    position: "relative",
-                    width: 112,
-                    height: 88,
-                    borderRadius: 10,
-                    border: "1px solid #e5e7eb",
-                    overflow: "hidden",
-                    background: "#f8fafc",
-                    flexShrink: 0,
-                  }}
+            <div className="feedback-shot-header">
+              <span className="feedback-shot-title">
+                屏幕截图（选填，最多 {MAX_SCREENSHOTS} 张）
+              </span>
+              {screenshots.length < MAX_SCREENSHOTS && (
+                <button
+                  type="button"
+                  className="btn btn-sm"
+                  disabled={capturing}
+                  onClick={() => void handleCaptureWindow()}
                 >
+                  {capturing ? "截图中…" : "添加当前窗口截图"}
+                </button>
+              )}
+            </div>
+
+            <div className="feedback-privacy-tip">
+              请勿上传包含未脱敏聊天记录的截图，建议先开启脱敏或仅截取故障区域。
+            </div>
+
+            <div style={{ display: "flex", gap: 10, flexWrap: "wrap", marginTop: 8 }}>
+              {screenshots.map((src, idx) => (
+                <div key={idx} className="shot-thumb">
                   <img
                     src={src}
                     alt={`截图 ${idx + 1}`}
                     onClick={() => setZoomSrc(src)}
-                    style={{
-                      width: "100%",
-                      height: "100%",
-                      objectFit: "cover",
-                      cursor: "zoom-in",
-                      display: "block",
-                    }}
                   />
                   <button
                     type="button"
                     aria-label="移除截图"
+                    className="shot-remove"
                     onClick={() => setScreenshots((prev) => prev.filter((_, i) => i !== idx))}
-                    style={{
-                      position: "absolute",
-                      top: 4,
-                      right: 4,
-                      width: 20,
-                      height: 20,
-                      borderRadius: "50%",
-                      border: "none",
-                      background: "rgba(17, 24, 39, 0.72)",
-                      color: "#ffffff",
-                      fontSize: 12,
-                      lineHeight: 1,
-                      cursor: "pointer",
-                      display: "flex",
-                      alignItems: "center",
-                      justifyContent: "center",
-                    }}
                   >
                     ×
                   </button>
@@ -491,24 +401,7 @@ export const FeedbackModal: React.FC<FeedbackModalProps> = ({
                       void addImageFiles(e.dataTransfer.files);
                     }
                   }}
-                  style={{
-                    width: 120,
-                    height: 88,
-                    borderRadius: 10,
-                    border: `1.5px dashed ${dragOver ? "#22c55e" : "#d1d5db"}`,
-                    background: dragOver ? "#f0fdf4" : "#fafafa",
-                    color: "#9ca3af",
-                    display: "flex",
-                    flexDirection: "column",
-                    alignItems: "center",
-                    justifyContent: "center",
-                    textAlign: "center",
-                    padding: "6px 8px",
-                    boxSizing: "border-box",
-                    cursor: "pointer",
-                    fontSize: 11,
-                    lineHeight: 1.35,
-                  }}
+                  className={`shot-dropzone ${dragOver ? "drag-over" : ""}`}
                 >
                   <span style={{ fontSize: 18, lineHeight: 1, marginBottom: 4 }}>+</span>
                   <span>点击添加，或拖拽/粘贴图片</span>
@@ -530,37 +423,15 @@ export const FeedbackModal: React.FC<FeedbackModalProps> = ({
             />
           </div>
 
-          {error && (
-            <div style={{ fontSize: 12.5, color: "#dc2626", marginTop: -4 }}>{error}</div>
-          )}
+          {error && <div className="feedback-error">{error}</div>}
         </div>
 
-        {/* Footer */}
-        <div
-          style={{
-            display: "flex",
-            alignItems: "center",
-            justifyContent: "flex-end",
-            gap: 10,
-            padding: "12px 20px 16px",
-            borderTop: "1px solid #f0f1f5",
-          }}
-        >
+        <div className="modal-footer">
           <button
             type="button"
             disabled={submitting}
             onClick={onClose}
-            style={{
-              height: 34,
-              padding: "0 18px",
-              borderRadius: 8,
-              border: "none",
-              background: "#f3f4f6",
-              color: "#374151",
-              fontSize: 13.5,
-              fontWeight: 500,
-              cursor: submitting ? "default" : "pointer",
-            }}
+            className="btn"
           >
             取消
           </button>
@@ -568,17 +439,7 @@ export const FeedbackModal: React.FC<FeedbackModalProps> = ({
             type="button"
             disabled={submitting || !content.trim()}
             onClick={() => void handleSubmit()}
-            style={{
-              height: 34,
-              padding: "0 18px",
-              borderRadius: 8,
-              border: "none",
-              background: submitting || !content.trim() ? "#e5e7eb" : "#16a34a",
-              color: submitting || !content.trim() ? "#9ca3af" : "#ffffff",
-              fontSize: 13.5,
-              fontWeight: 500,
-              cursor: submitting || !content.trim() ? "not-allowed" : "pointer",
-            }}
+            className="btn btn-primary"
           >
             {submitting ? "提交中..." : "提交"}
           </button>
@@ -586,30 +447,8 @@ export const FeedbackModal: React.FC<FeedbackModalProps> = ({
       </div>
 
       {zoomSrc && (
-        <div
-          onClick={() => setZoomSrc(null)}
-          style={{
-            position: "fixed",
-            inset: 0,
-            zIndex: 10000,
-            background: "rgba(0, 0, 0, 0.85)",
-            display: "flex",
-            alignItems: "center",
-            justifyContent: "center",
-            padding: 24,
-            cursor: "zoom-out",
-          }}
-        >
-          <img
-            src={zoomSrc}
-            alt="截图大图预览"
-            style={{
-              maxWidth: "94vw",
-              maxHeight: "90vh",
-              borderRadius: 8,
-              boxShadow: "0 12px 40px rgba(0,0,0,0.5)",
-            }}
-          />
+        <div className="shot-zoom-backdrop" onClick={() => setZoomSrc(null)}>
+          <img src={zoomSrc} alt="截图大图预览" />
         </div>
       )}
     </div>
