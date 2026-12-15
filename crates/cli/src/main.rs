@@ -4,7 +4,7 @@ use std::io::{self, Read};
 use std::path::PathBuf;
 use wechat_relay_core::formatter::{render_batch, render_batch_with_redaction};
 use wechat_relay_core::skill::{install_agent_skills, live_skill_guide};
-use wechat_relay_core::{OutputFormat, RelayStore};
+use wechat_relay_core::{check_for_updates, OutputFormat, RelayStore};
 
 #[derive(Parser)]
 #[command(
@@ -38,6 +38,12 @@ impl From<FormatArg> for OutputFormat {
 enum Commands {
     /// Print the live Agent usage guide (ego-browser skill pattern)
     Skill,
+
+    /// Check whether a newer version of WeChatRelay is available
+    CheckUpdate {
+        #[arg(long)]
+        json: bool,
+    },
 
     /// Install or update the WeChatRelay Agent Skill (~/.agents/skills/wechat-relay/SKILL.md)
     InstallSkill,
@@ -107,6 +113,19 @@ fn main() -> Result<()> {
     match cli.command {
         Commands::Skill => {
             println!("{}", live_skill_guide());
+        }
+        Commands::CheckUpdate { json } => {
+            let res = check_for_updates()?;
+            if json {
+                println!("{}", serde_json::to_string_pretty(&res)?);
+            } else if res.has_update {
+                println!(
+                    "发现新版本 v{}（当前 v{}）\n下载地址：{}",
+                    res.latest_version, res.current_version, res.download_url
+                );
+            } else {
+                println!("已是最新版本 v{}", res.current_version);
+            }
         }
         Commands::InstallSkill => {
             let report = install_agent_skills()?;

@@ -5,7 +5,8 @@ use wechat_relay_core::clipboard::{read_clipboard, write_clipboard};
 use wechat_relay_core::formatter::{estimate_tokens, render_batch};
 use wechat_relay_core::skill::{install_agent_skills, SkillInstallReport};
 use wechat_relay_core::{
-    AppSettings, BatchSummary, ChatBatch, ImportOutcome, OutputFormat, RelayStore,
+    check_for_updates, AppSettings, BatchSummary, ChatBatch, ImportOutcome, OutputFormat,
+    RelayStore, UpdateCheckResult,
 };
 
 fn map_err<E: std::fmt::Display>(err: E) -> String {
@@ -141,6 +142,41 @@ fn install_skill() -> Result<SkillInstallReport, String> {
 }
 
 #[tauri::command]
+fn check_update() -> Result<UpdateCheckResult, String> {
+    check_for_updates().map_err(map_err)
+}
+
+#[tauri::command]
+fn open_external_url(url: String) -> Result<(), String> {
+    let trimmed = url.trim();
+    if !trimmed.starts_with("https://") && !trimmed.starts_with("http://") {
+        return Err("仅支持打开 http/https 链接".to_string());
+    }
+    #[cfg(target_os = "macos")]
+    {
+        std::process::Command::new("open")
+            .arg(trimmed)
+            .spawn()
+            .map_err(map_err)?;
+    }
+    #[cfg(target_os = "windows")]
+    {
+        std::process::Command::new("cmd")
+            .args(["/C", "start", "", trimmed])
+            .spawn()
+            .map_err(map_err)?;
+    }
+    #[cfg(target_os = "linux")]
+    {
+        std::process::Command::new("xdg-open")
+            .arg(trimmed)
+            .spawn()
+            .map_err(map_err)?;
+    }
+    Ok(())
+}
+
+#[tauri::command]
 fn consume_inbox() -> Result<Vec<ImportOutcome>, String> {
     let store = RelayStore::open_default().map_err(map_err)?;
     store.consume_inbox(true).map_err(map_err)
@@ -151,11 +187,27 @@ pub fn run() {
     tauri::Builder::default()
         .setup(|app| {
             // Auto-install ego-browser style Agent Skill on startup
-            if let Ok(store) = RelayStore::open_default() {
+            let should_check_updates = if let Ok(store) = RelayStore::open_default() {
                 let settings = store.load_settings();
                 if settings.auto_install_skill {
                     let _ = install_agent_skills();
                 }
+                settings.auto_check_updates
+            } else {
+                true
+            };
+
+            // Silent background update check shortly after launch
+            if should_check_updates {
+                let update_handle = app.handle().clone();
+                std::thread::spawn(move || {
+                    std::thread::sleep(Duration::from_secs(2));
+                    if let Ok(result) = check_for_updates() {
+                        if result.has_update {
+                            let _ = update_handle.emit("update-available", result);
+                        }
+                    }
+                });
             }
 
             // Watch shared inbox directory for archives dropped by macOS ShareExtension / Windows ShareTarget
@@ -199,6 +251,8 @@ pub fn run() {
             get_settings,
             save_settings,
             install_skill,
+            check_update,
+            open_external_url,
             consume_inbox,
         ])
         .run(tauri::generate_context!())

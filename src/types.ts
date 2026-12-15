@@ -67,6 +67,17 @@ export interface AppSettings {
   redact_speakers: boolean;
   custom_redact_terms: string[];
   auto_install_skill: boolean;
+  auto_check_updates: boolean;
+}
+
+export interface UpdateCheckResult {
+  current_version: string;
+  latest_version: string;
+  has_update: boolean;
+  released_at: string | null;
+  notes: string | null;
+  download_url: string;
+  release_url: string;
 }
 
 export interface SkillInstallReport {

@@ -93,7 +93,7 @@
           >
             悟鸣官网
           </a>
-          <a class="btn btn-primary btn-sm" href="../#downloads">下载 <span id="nav-version" translate="no">v0.1.1</span></a>
+          <a class="btn btn-primary btn-sm" href="../#downloads">下载 <span id="nav-version" translate="no">v0.1.2</span></a>
         </div>
       </div>
     </nav>
@@ -106,7 +106,7 @@
           按时间倒序记录 WeChatRelay 的完整发布历史。所有安装包均提供阿里云 OSS 高速下载与 GitHub Releases 校验对照。
         </p>
         <div class="releases-actions">
-          <a class="btn btn-primary btn-sm" href="../#downloads">下载最新版 v0.1.1</a>
+          <a class="btn btn-primary btn-sm" href="../#downloads">下载最新版 v0.1.2</a>
           <a
             class="btn btn-sm"
             href="https://github.com/chujianyun/WeChatRelay/releases"
@@ -120,11 +120,39 @@
       </header>
 
       <div class="release-list">
-        <article class="release-entry is-latest" id="v0.1.1">
+        <article class="release-entry is-latest" id="v0.1.2">
+          <div class="release-top">
+            <div class="release-ver-wrap">
+              <h2 class="release-ver" translate="no">v0.1.2</h2>
+              <span class="release-tag-latest">最新版本</span>
+            </div>
+            <span class="release-date">2026-12-15</span>
+          </div>
+          <p class="release-summary">
+            新增自动检测更新功能：启动时后台静默比对最新版本，不打扰日常使用，有新版本时在顶部温和提示并支持一键下载对应芯片安装包。
+          </p>
+          <ul class="release-notes">
+            <li><strong>自动检测更新</strong>：桌面端启动后静默检查 <code>relay.wumingai.xyz/releases.json</code>，发现新版本时在顶部弹出非打扰横幅，自动匹配当前系统与芯片（macOS M 系列 / Intel、Windows x64 / ARM64）的高速下载链接。</li>
+            <li><strong>手动检查更新</strong>：工作台左上角新增「更新」按钮，CLI 新增 <code>wechat-relay check-update</code> 命令，随时核对是否为最新版本。</li>
+            <li><strong>严格隐私边界不变</strong>：macOS 分享扩展沙盒继续保持零网络权限，仅主程序按设置请求公开版本清单。</li>
+          </ul>
+          <div class="release-links">
+            <a class="btn btn-primary btn-sm" href="../#downloads">前往下载 v0.1.2</a>
+            <a
+              class="btn btn-sm"
+              href="https://github.com/chujianyun/WeChatRelay/releases/tag/v0.1.2"
+              target="_blank"
+              rel="noopener noreferrer"
+            >
+              在 GitHub 查看 v0.1.2 →
+            </a>
+          </div>
+        </article>
+
+        <article class="release-entry" id="v0.1.1">
           <div class="release-top">
             <div class="release-ver-wrap">
               <h2 class="release-ver" translate="no">v0.1.1</h2>
-              <span class="release-tag-latest">最新版本</span>
             </div>
             <span class="release-date">2026-12-15</span>
           </div>

@@ -2,6 +2,7 @@ import { useEffect, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import {
+  ArrowUpCircle,
   Check,
   Clipboard,
   Copy,
@@ -12,6 +13,7 @@ import {
   Shield,
   Sparkles,
   Trash2,
+  X,
 } from "lucide-react";
 import type {
   AppSettings,
@@ -20,6 +22,7 @@ import type {
   ImportOutcome,
   OutputFormat,
   SkillInstallReport,
+  UpdateCheckResult,
 } from "./types";
 
 const PROMPT_PRESETS = [
@@ -51,6 +54,8 @@ export default function App() {
   const [restoreOutput, setRestoreOutput] = useState("");
   const [settings, setSettings] = useState<AppSettings | null>(null);
   const [copiedFlag, setCopiedFlag] = useState(false);
+  const [updateInfo, setUpdateInfo] = useState<UpdateCheckResult | null>(null);
+  const [checkingUpdate, setCheckingUpdate] = useState(false);
 
   const refreshList = async (selectId?: string) => {
     const list = await invoke<BatchSummary[]>("list_batches", { limit: 30 });
@@ -92,8 +97,18 @@ export default function App() {
       void refreshList(outcome.batch.id);
     });
 
+    const unlistenUpdatePromise = listen<UpdateCheckResult>(
+      "update-available",
+      (event) => {
+        if (event.payload.has_update) {
+          setUpdateInfo(event.payload);
+        }
+      }
+    );
+
     return () => {
       void unlistenPromise.then((fn) => fn());
+      void unlistenUpdatePromise.then((fn) => fn());
     };
   }, []);
 
@@ -190,6 +205,29 @@ export default function App() {
     );
   };
 
+  const handleCheckUpdate = async () => {
+    setCheckingUpdate(true);
+    setStatusMsg("正在检查新版本…");
+    try {
+      const res = await invoke<UpdateCheckResult>("check_update");
+      if (res.has_update) {
+        setUpdateInfo(res);
+        setStatusMsg(`发现新版本 v${res.latest_version}（当前 v${res.current_version}）`);
+      } else {
+        setUpdateInfo(null);
+        setStatusMsg(`当前已是最新版本 v${res.current_version}`);
+      }
+    } catch (e) {
+      setStatusMsg(`检查更新失败：${String(e)}`);
+    } finally {
+      setCheckingUpdate(false);
+    }
+  };
+
+  const handleOpenExternal = async (url: string) => {
+    await invoke("open_external_url", { url });
+  };
+
   const handleRestore = async () => {
     if (!activeBatch || !restoreInput.trim()) return;
     const restored = await invoke<string>("restore_text", {
@@ -224,10 +262,21 @@ export default function App() {
             <span className="brand-dot" />
             WeChatRelay
           </div>
-          <button className="btn" onClick={handleInstallSkill} title="安装/更新 Agent Skill">
-            <Sparkles size={13} />
-            Skill
-          </button>
+          <div style={{ display: "flex", gap: 6 }}>
+            <button
+              className="btn"
+              onClick={() => void handleCheckUpdate()}
+              disabled={checkingUpdate}
+              title="检查软件更新"
+            >
+              <ArrowUpCircle size={13} />
+              {checkingUpdate ? "检查中" : "更新"}
+            </button>
+            <button className="btn" onClick={handleInstallSkill} title="安装/更新 Agent Skill">
+              <Sparkles size={13} />
+              Skill
+            </button>
+          </div>
         </div>
 
         <div className="sidebar-actions">
@@ -334,6 +383,42 @@ export default function App() {
             )}
           </div>
         </div>
+
+        {updateInfo?.has_update && (
+          <div className="update-banner">
+            <div style={{ display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
+              <ArrowUpCircle size={15} />
+              <strong>
+                发现新版本 v{updateInfo.latest_version}
+              </strong>
+              <span>
+                （当前 v{updateInfo.current_version}）
+                {updateInfo.notes ? ` · ${updateInfo.notes}` : ""}
+              </span>
+            </div>
+            <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
+              <button
+                className="btn btn-primary"
+                onClick={() => void handleOpenExternal(updateInfo.download_url)}
+              >
+                立即下载更新
+              </button>
+              <button
+                className="btn"
+                onClick={() => void handleOpenExternal(updateInfo.release_url)}
+              >
+                更新日志
+              </button>
+              <button
+                className="btn"
+                onClick={() => setUpdateInfo(null)}
+                title="稍后提醒"
+              >
+                <X size={13} />
+              </button>
+            </div>
+          </div>
+        )}
 
         <div className="status-banner">
           <span>{statusMsg}</span>

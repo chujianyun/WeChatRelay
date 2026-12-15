@@ -7,12 +7,14 @@ pub mod parser;
 pub mod redactor;
 pub mod skill;
 pub mod store;
+pub mod updater;
 
 pub use models::{
     AppSettings, AttachmentItem, AttachmentKind, BatchSummary, ChatBatch, ChatMessage,
     ImportOutcome, OutputFormat, RedactionEntry,
 };
 pub use store::RelayStore;
+pub use updater::{check_for_updates, UpdateCheckResult};
 
 #[cfg(test)]
 mod tests {

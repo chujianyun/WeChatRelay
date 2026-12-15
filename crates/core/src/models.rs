@@ -100,6 +100,12 @@ pub struct AppSettings {
     pub redact_speakers: bool,
     pub custom_redact_terms: Vec<String>,
     pub auto_install_skill: bool,
+    #[serde(default = "default_true")]
+    pub auto_check_updates: bool,
+}
+
+fn default_true() -> bool {
+    true
 }
 
 impl Default for AppSettings {
@@ -113,6 +119,7 @@ impl Default for AppSettings {
             redact_speakers: true,
             custom_redact_terms: Vec::new(),
             auto_install_skill: true,
+            auto_check_updates: true,
         }
     }
 }
