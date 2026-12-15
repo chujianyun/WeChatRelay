@@ -22,7 +22,7 @@
           const resolved = mode === "system" ? (mq.matches ? "dark" : "light") : mode;
           document.documentElement.dataset.theme = resolved;
           const meta = document.querySelector('meta[name="theme-color"]');
-          if (meta) meta.content = resolved === "dark" ? "#0b0c0e" : "#fafafa";
+          if (meta) meta.content = resolved === "dark" ? "#0b0b0c" : "#fafafa";
         };
         mq.addEventListener("change", () => {
           if (mode === "system") apply();
@@ -56,7 +56,7 @@
         <div class="nav-links">
           <a href="../">首页</a>
           <a href="../docs/">使用文档</a>
-          <a href="./" style="color: var(--accent); font-weight: 600;">版本发布</a>
+          <a href="./" style="color: var(--ink); font-weight: 600;">版本发布</a>
           <a href="../#downloads">下载安装</a>
           <a href="../#more-tools">悟鸣严选</a>
           <a href="../#contact">联系我们</a>

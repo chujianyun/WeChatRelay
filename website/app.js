@@ -10,6 +10,60 @@
     });
   }
 
+  // Sticky navbar hairline border on scroll
+  const nav = document.querySelector(".site-nav");
+  if (nav) {
+    const syncNavBorder = () => {
+      nav.classList.toggle("is-scrolled", window.scrollY > 8);
+    };
+    syncNavBorder();
+    window.addEventListener("scroll", syncNavBorder, { passive: true });
+  }
+
+  // Lightbox for real demo GIF / screenshots
+  const lightbox = document.getElementById("lightbox");
+  const lightboxImg = document.getElementById("lightbox-img");
+  const lightboxClose = document.getElementById("lightbox-close");
+
+  function closeLightbox() {
+    if (!lightbox || lightbox.hidden) return;
+    lightbox.hidden = true;
+    document.body.style.overflow = "";
+  }
+
+  if (lightbox && lightboxImg) {
+    document.querySelectorAll(".zoomable-media").forEach((img) => {
+      img.addEventListener("click", () => {
+        lightboxImg.src = img.currentSrc || img.src;
+        lightboxImg.alt = img.alt || "";
+        lightbox.hidden = false;
+        document.body.style.overflow = "hidden";
+        if (lightboxClose) lightboxClose.focus();
+      });
+    });
+
+    lightbox.addEventListener("click", (e) => {
+      if (e.target === lightbox) closeLightbox();
+    });
+
+    if (lightboxClose) {
+      lightboxClose.addEventListener("click", closeLightbox);
+    }
+
+    document.addEventListener("keydown", (e) => {
+      if (e.key === "Escape") closeLightbox();
+    });
+  }
+
+  // 隐私尊重：开启 Do Not Track 或 Global Privacy Control 时跳过统计上报
+  function isTrackingOptedOut() {
+    return (
+      navigator.doNotTrack === "1" ||
+      window.doNotTrack === "1" ||
+      navigator.globalPrivacyControl === true
+    );
+  }
+
   // 访问、事件与下载统计：接入统一中台 admin.wumingai.xyz（site_id=relay）
   function trackingInfo() {
     let from = "";
@@ -26,6 +80,7 @@
   }
 
   function trackingParams() {
+    if (isTrackingOptedOut()) return "";
     const params = new URLSearchParams();
     const { from, ref } = trackingInfo();
     if (from) params.set("from", from);
@@ -41,6 +96,7 @@
 
   function reportVisit() {
     try {
+      if (isTrackingOptedOut()) return;
       if (window.location.protocol !== "http:" && window.location.protocol !== "https:") return;
       if (isLocalPreview()) return;
       const { from, ref } = trackingInfo();
@@ -60,6 +116,7 @@
 
   function reportEvent(eventType, target, label) {
     try {
+      if (isTrackingOptedOut()) return;
       if (window.location.protocol !== "http:" && window.location.protocol !== "https:") return;
       if (isLocalPreview()) return;
       const { from, ref } = trackingInfo();
@@ -139,34 +196,38 @@
   const labels = {
     "mac-arm64": {
       cta: "下载 macOS Apple 芯片版 (.dmg)",
-      note: "已识别当前设备：macOS Apple Silicon（M 系列）· 同步提供 Intel Mac 版",
+      note: "已识别当前设备：macOS Apple Silicon（M 系列）· 同步提供 Intel Mac 版 · 需微信 4.1+",
     },
     "mac-intel": {
       cta: "下载 macOS Intel 芯片版 (.dmg)",
-      note: "已识别当前设备：macOS Intel 芯片 · 同步提供 Apple Silicon 版",
+      note: "已识别当前设备：macOS Intel 芯片 · 同步提供 Apple Silicon 版 · 需微信 4.1+",
     },
     "win-x64": {
       cta: "查看可用版本",
-      note: "Windows 版暂未提供，目前可下载 macOS 版",
+      note: "Windows 版开发中，暂未发布 · 目前提供 macOS（Apple Silicon / Intel）版",
     },
     "win-arm64": {
       cta: "查看可用版本",
-      note: "Windows 版暂未提供，目前可下载 macOS 版",
+      note: "Windows 版开发中，暂未发布 · 目前提供 macOS（Apple Silicon / Intel）版",
     },
   };
 
-  // 清单里有校验值，说明安装包已真正发布；没有则页面保持「暂未提供」
+  // 清单里有校验值，说明安装包已真正发布
   function isReleased(art) {
     return Boolean(art && art.url && art.sha256);
   }
 
   async function hydrateDownloads(platformKey) {
+    const controller = typeof AbortController !== "undefined" ? new AbortController() : null;
+    const timer = controller ? setTimeout(() => controller.abort(), 8000) : null;
     try {
       const inSubdir =
         window.location.pathname.includes("/docs") ||
         window.location.pathname.includes("/releases");
       const releasesPath = inSubdir ? "../releases.json" : "./releases.json";
-      const resp = await fetch(releasesPath, { cache: "no-cache" });
+      const fetchOpts = { cache: "no-cache" };
+      if (controller) fetchOpts.signal = controller.signal;
+      const resp = await fetch(releasesPath, fetchOpts);
       if (!resp.ok) return;
       const manifest = await resp.json();
       const version = manifest.version || "";
@@ -184,25 +245,27 @@
         if (art.platformKey) byKey.set(art.platformKey, art);
       });
 
-      document.querySelectorAll(".dl-card[data-platform]").forEach((card) => {
-        const key = card.getAttribute("data-platform");
-        const art = byKey.get(key);
-        const btn = card.querySelector(".dl-btn");
-        const meta = card.querySelector(".dl-meta");
-        if (!isReleased(art)) return;
-        if (btn) {
-          btn.href = toTrackedDownloadUrl(version, art.filename, art.url);
-          if (btn.classList.contains("is-disabled")) {
-            btn.classList.remove("is-disabled");
-            btn.removeAttribute("aria-disabled");
-            btn.textContent = btn.dataset.label;
+      document
+        .querySelectorAll(".dl-row[data-platform], .dl-card[data-platform]")
+        .forEach((row) => {
+          const key = row.getAttribute("data-platform");
+          const art = byKey.get(key);
+          const btn = row.querySelector(".dl-btn");
+          const meta = row.querySelector(".dl-meta");
+          if (!isReleased(art)) return;
+          if (btn) {
+            btn.href = toTrackedDownloadUrl(version, art.filename, art.url);
+            if (btn.classList.contains("is-disabled")) {
+              btn.classList.remove("is-disabled");
+              btn.removeAttribute("aria-disabled");
+              if (btn.dataset.label) btn.textContent = btn.dataset.label;
+            }
           }
-        }
-        if (meta) {
-          const sizePart = art.sizeText && art.sizeText !== "--" ? ` · ${art.sizeText}` : "";
-          meta.textContent = `${vLabel} · ${art.format || ""}${sizePart}`;
-        }
-      });
+          if (meta) {
+            const sizePart = art.sizeText && art.sizeText !== "--" ? ` · ${art.sizeText}` : "";
+            meta.textContent = `${vLabel} · ${art.format || ""}${sizePart}`;
+          }
+        });
 
       if (platformKey && isReleased(byKey.get(platformKey))) {
         const art = byKey.get(platformKey);
@@ -216,7 +279,11 @@
           primaryBtn.href = toTrackedDownloadUrl(version, art.filename, art.url);
         }
       }
-    } catch (_) {}
+    } catch (_) {
+      // 超时或拉取失败时保留静态 HTML 中的 Releases 兜底链接
+    } finally {
+      if (timer) clearTimeout(timer);
+    }
   }
 
   detectPlatformKey().then((platformKey) => {
@@ -228,14 +295,16 @@
       if (primaryNote) primaryNote.textContent = labels[platformKey].note;
     }
 
-    document.querySelectorAll(".dl-card[data-platform]").forEach((card) => {
-      const matched = platformKey && card.getAttribute("data-platform") === platformKey;
-      card.classList.toggle("recommended", Boolean(matched));
-      const badge = card.querySelector(".dl-rec-badge");
-      if (badge) badge.hidden = !matched;
-      const btn = card.querySelector(".dl-btn");
-      if (btn) btn.classList.toggle("btn-primary", Boolean(matched));
-    });
+    document
+      .querySelectorAll(".dl-row[data-platform], .dl-card[data-platform]")
+      .forEach((row) => {
+        const matched = platformKey && row.getAttribute("data-platform") === platformKey;
+        row.classList.toggle("recommended", Boolean(matched));
+        const badge = row.querySelector(".dl-rec-badge");
+        if (badge) badge.hidden = !matched;
+        const btn = row.querySelector(".dl-btn");
+        if (btn) btn.classList.toggle("btn-primary", Boolean(matched));
+      });
 
     hydrateDownloads(platformKey);
   });
@@ -256,7 +325,7 @@
     });
   });
 
-  // Copy prompt helper
+  // Copy helper (prompts & CLI bar)
   document.querySelectorAll("[data-copy]").forEach((btn) => {
     btn.addEventListener("click", async () => {
       const text = btn.getAttribute("data-copy");

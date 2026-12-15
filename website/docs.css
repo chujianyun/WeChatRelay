@@ -52,8 +52,8 @@
 }
 
 .docs-sidebar a.active {
-  background: var(--accent-soft);
-  color: var(--accent);
+  background: var(--bg2);
+  color: var(--ink);
   font-weight: 600;
 }
 
@@ -128,7 +128,7 @@
 .callout {
   background: var(--surface);
   border: 1px solid var(--border);
-  border-left: 4px solid var(--accent);
+  border-left: 3px solid var(--ink);
   border-radius: 10px;
   padding: 14px 16px;
   margin: 16px 0;
@@ -157,18 +157,18 @@
 }
 
 .step-badge {
-  width: 26px;
-  height: 26px;
+  width: 24px;
+  height: 24px;
   border-radius: 999px;
-  background: var(--accent);
-  color: #fff;
-  font-weight: 700;
-  font-size: 13px;
+  background: var(--btn-bg);
+  color: var(--btn-fg);
+  font-weight: 650;
+  font-size: 12px;
   display: inline-flex;
   align-items: center;
   justify-content: center;
   flex-shrink: 0;
-  margin-top: 1px;
+  margin-top: 2px;
 }
 
 .step-card h4 {
@@ -298,13 +298,12 @@
 .release-entry {
   background: var(--surface);
   border: 1px solid var(--border);
-  border-radius: 16px;
+  border-radius: 14px;
   padding: 24px 26px;
-  box-shadow: var(--shadow-sm);
 }
 
 .release-entry.is-latest {
-  border-color: color-mix(in srgb, var(--accent) 55%, var(--border));
+  border-color: var(--ink3);
 }
 
 .release-top {
@@ -330,11 +329,11 @@
 
 .release-tag-latest {
   font-size: 11.5px;
-  font-weight: 700;
-  padding: 3px 9px;
+  font-weight: 650;
+  padding: 2px 9px;
   border-radius: 999px;
-  background: var(--accent);
-  color: #fff;
+  background: var(--btn-bg);
+  color: var(--btn-fg);
 }
 
 .release-date {

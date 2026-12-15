@@ -22,7 +22,7 @@
           const resolved = mode === "system" ? (mq.matches ? "dark" : "light") : mode;
           document.documentElement.dataset.theme = resolved;
           const meta = document.querySelector('meta[name="theme-color"]');
-          if (meta) meta.content = resolved === "dark" ? "#0b0c0e" : "#fafafa";
+          if (meta) meta.content = resolved === "dark" ? "#0b0b0c" : "#fafafa";
         };
         mq.addEventListener("change", () => {
           if (mode === "system") apply();
@@ -55,7 +55,7 @@
 
         <div class="nav-links">
           <a href="../">首页</a>
-          <a href="./" style="color: var(--accent); font-weight: 600;">使用文档</a>
+          <a href="./" style="color: var(--ink); font-weight: 600;">使用文档</a>
           <a href="../releases/">版本发布</a>
           <a href="../#downloads">下载安装</a>
           <a href="../#more-tools">悟鸣严选</a>
@@ -128,7 +128,7 @@
               <div>
                 <h4>下载并安装 WeChatRelay</h4>
                 <p>
-                  前往<a href="../#downloads" style="color: var(--accent); font-weight: 600;">下载区</a>获取对应系统的安装包。macOS 用户请将 <code>WeChatRelay.app</code> 拖入「应用程序」文件夹，并<strong>先双击打开一次</strong>，系统会自动完成共享扩展注册和 Skill 安装。
+                  前往<a href="../#downloads" style="color: var(--ink); font-weight: 600; text-decoration: underline; text-underline-offset: 3px;">下载区</a>获取对应系统的安装包。macOS 用户请将 <code>WeChatRelay.app</code> 拖入「应用程序」文件夹，并<strong>先双击打开一次</strong>，系统会自动完成共享扩展注册和 Skill 安装。
                 </p>
               </div>
             </div>

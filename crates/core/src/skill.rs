@@ -52,6 +52,8 @@ Quick commands (using `"$RELAY_BIN"`):
 - `"$RELAY_BIN" latest` — get the latest forwarded WeChat chat as Markdown (automatically redacted if the user enabled redaction)
 - `"$RELAY_BIN" list` — list recent forwarded batches
 - `"$RELAY_BIN" attachments <batch-id>` — get local file paths for images/files in a batch
+- `"$RELAY_BIN" ocr <batch-id>` — run system-native offline OCR on image attachments in a batch
+- `"$RELAY_BIN" merge <target-batch-id> <source-batch-id>` — merge two batches to bypass WeChat's 100-message forward limit
 - `"$RELAY_BIN" restore <batch-id> --text "<reply>"` — restore redacted placeholders back to real values
 "#
     )
@@ -109,6 +111,18 @@ RELAY_BIN="$(command -v wechat-relay || ([ -x "{MACOS_BUNDLED_CLI_PATH}" ] && ec
 6. Import a WeChat exported `.zip` or `.txt` directly from CLI:
    ```bash
    "$RELAY_BIN" import /path/to/export.zip --redact
+   ```
+
+7. Merge two batches (to bypass WeChat's 100-message multi-select forward limit):
+   ```bash
+   "$RELAY_BIN" merge <target-batch-id> <source-batch-id>
+   "$RELAY_BIN" merge <target-batch-id> <source-batch-id> --no-copy --json
+   ```
+
+8. Run system-native offline OCR on image attachments in a batch:
+   ```bash
+   "$RELAY_BIN" ocr <batch-id>
+   "$RELAY_BIN" ocr <batch-id> --force --json
    ```
 
 [wechat-relay:skill] end of guide

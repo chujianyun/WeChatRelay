@@ -250,6 +250,8 @@ mod tests {
         let guide = live_skill_guide();
         assert!(guide.contains("command -v wechat-relay"));
         assert!(guide.contains(MACOS_BUNDLED_CLI_PATH));
+        assert!(guide.contains("merge <target-batch-id> <source-batch-id>"));
+        assert!(guide.contains("ocr <batch-id>"));
     }
 
     #[test]

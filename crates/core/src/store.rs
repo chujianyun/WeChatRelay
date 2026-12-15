@@ -538,17 +538,36 @@ impl RelayStore {
         )
     }
 
+    pub fn run_ocr(
+        &self,
+        batch_id: &str,
+        force: bool,
+        sync_clipboard: bool,
+    ) -> Result<ImportOutcome> {
+        self.run_ocr_for_batch_with_options(batch_id, force, sync_clipboard, None)
+    }
+
     pub fn run_ocr_for_batch(
         &self,
         batch_id: &str,
         sync_clipboard: bool,
     ) -> Result<ImportOutcome> {
-        self.run_ocr_for_batch_with_cancel(batch_id, sync_clipboard, None)
+        self.run_ocr_for_batch_with_options(batch_id, false, sync_clipboard, None)
     }
 
     pub fn run_ocr_for_batch_with_cancel(
         &self,
         batch_id: &str,
+        sync_clipboard: bool,
+        cancel: Option<&AtomicBool>,
+    ) -> Result<ImportOutcome> {
+        self.run_ocr_for_batch_with_options(batch_id, false, sync_clipboard, cancel)
+    }
+
+    fn run_ocr_for_batch_with_options(
+        &self,
+        batch_id: &str,
+        force: bool,
         sync_clipboard: bool,
         cancel: Option<&AtomicBool>,
     ) -> Result<ImportOutcome> {
@@ -564,13 +583,15 @@ impl RelayStore {
                     return Err(anyhow!("已取消离线 OCR 识别"));
                 }
             }
-            if att.kind == AttachmentKind::Image && att.ocr_text.is_none() {
+            if att.kind == AttachmentKind::Image && (force || att.ocr_text.is_none()) {
                 attempted += 1;
                 match recognize_image_text_with_cancel(&att.path, DEFAULT_OCR_TIMEOUT, cancel) {
                     Ok(text) => {
                         succeeded += 1;
                         if !text.trim().is_empty() {
                             att.ocr_text = Some(text);
+                        } else if force {
+                            att.ocr_text = None;
                         }
                     }
                     Err(err) => {
@@ -611,6 +632,9 @@ impl RelayStore {
         source_id: &str,
         sync_clipboard: bool,
     ) -> Result<ImportOutcome> {
+        if target_id == source_id {
+            return Err(anyhow!("不能将同一批次合并到自身"));
+        }
         let settings = self.load_settings();
         let mut target = self.get_batch(target_id)?;
         let source = self.get_batch(source_id)?;
