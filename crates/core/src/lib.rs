@@ -12,7 +12,7 @@ pub mod updater;
 pub use models::{
     AppSettings, AttachmentItem, AttachmentKind, BatchSummary, ChatBatch, ChatMessage,
     ClipboardRestoreResult, ImportOutcome, InboxConsumeReport, InboxImportError, MergeOutcome,
-    OutputFormat, RedactionEntry, RestoreResult,
+    OutputFormat, RedactionEntry, RestoreResult, ThemeMode,
 };
 pub use skill::{
     check_cli_status, check_skill_status, install_agent_skills, install_agent_skills_with_options,

@@ -104,6 +104,20 @@ impl Default for OutputFormat {
     }
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum ThemeMode {
+    System,
+    Light,
+    Dark,
+}
+
+impl Default for ThemeMode {
+    fn default() -> Self {
+        ThemeMode::System
+    }
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct ChatBatch {
     pub id: String,
@@ -149,6 +163,8 @@ pub struct AppSettings {
     pub history_retention_days: u32,
     #[serde(default = "default_true")]
     pub close_to_tray: bool,
+    #[serde(default)]
+    pub theme: ThemeMode,
 }
 
 fn default_true() -> bool {
@@ -169,6 +185,7 @@ impl Default for AppSettings {
             auto_check_updates: true,
             history_retention_days: 0,
             close_to_tray: true,
+            theme: ThemeMode::System,
         }
     }
 }

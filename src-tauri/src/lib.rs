@@ -1,3 +1,5 @@
+mod updater;
+
 use serde::Serialize;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -5,7 +7,8 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 use tauri::menu::{Menu, MenuItem, PredefinedMenuItem};
 use tauri::tray::TrayIconBuilder;
-use tauri::{AppHandle, Emitter, Manager, WindowEvent};
+use tauri::{AppHandle, Emitter, Manager, Theme, WindowEvent};
+use updater::{check_for_update_tauri, global_updater, install_ready_update_tauri, UpdateStatus};
 use wechat_relay_core::clipboard::{read_clipboard, write_clipboard};
 use wechat_relay_core::formatter::{estimate_tokens, render_batch};
 use wechat_relay_core::store::SHARED_EXPORTS_MAX_AGE_SECS;
@@ -16,7 +19,7 @@ use wechat_relay_core::{
     uninstall_agent_skills, AppSettings, AttachmentKind, BatchSummary, ChatBatch,
     CliInstallStatus, ClipboardRestoreResult, ImportOutcome, MergeOutcome, OutputFormat,
     RelayStore, RestoreResult, SkillInstallReport, SkillStatusReport, SkillUninstallReport,
-    UpdateCheckResult,
+    ThemeMode, UpdateCheckResult,
 };
 
 const TRAY_ID: &str = "main-tray";
@@ -47,6 +50,17 @@ fn show_main_window(app: &AppHandle) {
         let _ = win.show();
         let _ = win.unminimize();
         let _ = win.set_focus();
+    }
+}
+
+fn apply_window_theme(app: &AppHandle, mode: ThemeMode) {
+    if let Some(win) = app.get_webview_window("main") {
+        let target = match mode {
+            ThemeMode::System => None,
+            ThemeMode::Light => Some(Theme::Light),
+            ThemeMode::Dark => Some(Theme::Dark),
+        };
+        let _ = win.set_theme(target);
     }
 }
 
@@ -558,8 +572,37 @@ fn save_settings(app: AppHandle, settings: AppSettings) -> Result<(), String> {
     let store = RelayStore::open_default().map_err(map_err)?;
     store.save_settings(&settings).map_err(map_err)?;
     let _ = store.prune_expired_batches();
+    apply_window_theme(&app, settings.theme);
     refresh_tray_menu(&app);
     Ok(())
+}
+
+#[tauri::command]
+fn set_window_theme(app: AppHandle, theme: ThemeMode) -> Result<(), String> {
+    apply_window_theme(&app, theme);
+    if let Ok(store) = RelayStore::open_default() {
+        let mut settings = store.load_settings();
+        if settings.theme != theme {
+            settings.theme = theme;
+            let _ = store.save_settings(&settings);
+        }
+    }
+    Ok(())
+}
+
+#[tauri::command]
+fn get_update_status() -> UpdateStatus {
+    global_updater().status()
+}
+
+#[tauri::command]
+async fn check_app_update(app: AppHandle, auto_download: Option<bool>) -> UpdateStatus {
+    check_for_update_tauri(&app, auto_download.unwrap_or(true)).await
+}
+
+#[tauri::command]
+async fn install_ready_update(app: AppHandle) -> Result<(), String> {
+    install_ready_update_tauri(&app).await
 }
 
 #[tauri::command]
@@ -700,6 +743,8 @@ pub fn run() {
     let launch_files = collect_launch_file_args();
 
     tauri::Builder::default()
+        .plugin(tauri_plugin_process::init())
+        .plugin(tauri_plugin_updater::Builder::new().build())
         .manage(OcrCancelState::default())
         .on_window_event(|window, event| {
             if let WindowEvent::CloseRequested { api, .. } = event {
@@ -714,9 +759,10 @@ pub fn run() {
         })
         .setup(move |app| {
             // Startup housekeeping: install Agent Skill (preserving user edits), mirror settings,
-            // prune expired history and stale SharedExports.
+            // apply persisted window theme, prune expired history and stale SharedExports.
             let should_check_updates = if let Ok(store) = RelayStore::open_default() {
                 let settings = store.load_settings();
+                apply_window_theme(app.handle(), settings.theme);
                 if settings.auto_install_skill {
                     let _ = install_agent_skills();
                 }
@@ -809,16 +855,14 @@ pub fn run() {
                 });
             }
 
-            // Silent background update check shortly after launch
+            // Silent background update check & auto-download shortly after launch
             if should_check_updates {
                 let update_handle = app.handle().clone();
                 std::thread::spawn(move || {
                     std::thread::sleep(Duration::from_secs(2));
-                    if let Ok(result) = check_for_updates() {
-                        if result.has_update {
-                            let _ = update_handle.emit("update-available", result);
-                        }
-                    }
+                    tauri::async_runtime::spawn(async move {
+                        let _ = check_for_update_tauri(&update_handle, true).await;
+                    });
                 });
             }
 
@@ -873,6 +917,10 @@ pub fn run() {
             reveal_in_finder,
             get_settings,
             save_settings,
+            set_window_theme,
+            get_update_status,
+            check_app_update,
+            install_ready_update,
             check_skill_status,
             install_skill,
             uninstall_skill,
