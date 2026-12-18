@@ -29,6 +29,8 @@ pub struct AttachmentItem {
     pub path: PathBuf,
     pub kind: AttachmentKind,
     pub ocr_text: Option<String>,
+    #[serde(default = "default_true")]
+    pub selected: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -57,6 +59,22 @@ pub struct RestoreResult {
     pub restored_text: String,
     pub replaced_count: usize,
     pub remaining_placeholders: Vec<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ClipboardRestoreResult {
+    pub batch_id: String,
+    pub batch_title: String,
+    pub restored_text: String,
+    pub replaced_count: usize,
+    pub remaining_placeholders: Vec<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct MergeOutcome {
+    pub outcome: ImportOutcome,
+    pub deduplicated_count: usize,
+    pub reordered: bool,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -98,7 +116,6 @@ pub struct ChatBatch {
     pub redacted: bool,
     pub redaction_map: Vec<RedactionEntry>,
     pub include_ocr: bool,
-    pub prompt_prefix: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -109,6 +126,8 @@ pub struct BatchSummary {
     pub message_count: usize,
     pub selected_count: usize,
     pub attachment_count: usize,
+    #[serde(default)]
+    pub selected_attachment_count: usize,
     pub redacted: bool,
     pub char_count: usize,
     pub estimated_tokens: usize,
@@ -128,6 +147,8 @@ pub struct AppSettings {
     pub auto_check_updates: bool,
     #[serde(default)]
     pub history_retention_days: u32,
+    #[serde(default = "default_true")]
+    pub close_to_tray: bool,
 }
 
 fn default_true() -> bool {
@@ -147,6 +168,7 @@ impl Default for AppSettings {
             auto_install_skill: true,
             auto_check_updates: true,
             history_retention_days: 0,
+            close_to_tray: true,
         }
     }
 }

@@ -2,14 +2,15 @@ use crate::archive::{clean_text, ingest_paths};
 use crate::clipboard::write_clipboard;
 use crate::formatter::{estimate_tokens, render_batch};
 use crate::models::{
-    AppSettings, AttachmentKind, BatchSummary, ChatBatch, ImportOutcome, InboxConsumeReport,
-    InboxImportError, OutputFormat, RestoreResult,
+    AppSettings, AttachmentKind, BatchSummary, ChatBatch, ClipboardRestoreResult, ImportOutcome,
+    InboxConsumeReport, InboxImportError, MergeOutcome, OutputFormat, RestoreResult,
 };
 use crate::ocr::{recognize_image_text_with_cancel, DEFAULT_OCR_TIMEOUT};
 use crate::parser::{is_date_or_time_like, parse_transcript};
 use crate::redactor::{build_redaction_map, restore_redacted_text_detailed};
 use anyhow::{anyhow, Context, Result};
 use chrono::{Duration as ChronoDuration, Utc};
+use std::collections::{HashMap, HashSet};
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -52,6 +53,13 @@ impl RelayStore {
     }
 
     fn is_default_store(&self) -> bool {
+        if std::env::var("WECHAT_RELAY_HOME")
+            .ok()
+            .map(|v| !v.trim().is_empty())
+            .unwrap_or(false)
+        {
+            return false;
+        }
         default_data_dir()
             .map(|d| d == self.root)
             .unwrap_or(false)
@@ -205,23 +213,8 @@ impl RelayStore {
             attachments: payload.attachments,
             redacted: false,
             redaction_map: Vec::new(),
-            include_ocr: settings.auto_ocr_images,
-            prompt_prefix: None,
+            include_ocr: false,
         };
-
-        if settings.auto_ocr_images {
-            for att in &mut batch.attachments {
-                if att.kind == AttachmentKind::Image {
-                    if let Ok(text) =
-                        recognize_image_text_with_cancel(&att.path, DEFAULT_OCR_TIMEOUT, None)
-                    {
-                        if !text.trim().is_empty() {
-                            att.ocr_text = Some(text);
-                        }
-                    }
-                }
-            }
-        }
 
         let should_redact = override_redact.unwrap_or(settings.auto_redact_on_import);
         batch.redaction_map = build_redaction_map(
@@ -270,7 +263,6 @@ impl RelayStore {
             redacted: false,
             redaction_map: Vec::new(),
             include_ocr: false,
-            prompt_prefix: None,
         };
 
         batch.redaction_map = build_redaction_map(
@@ -365,6 +357,8 @@ impl RelayStore {
                     }
                     let rendered = render_batch(&batch, OutputFormat::Markdown);
                     let selected_count = batch.messages.iter().filter(|m| m.selected).count();
+                    let selected_attachment_count =
+                        batch.attachments.iter().filter(|a| a.selected).count();
                     batches.push(BatchSummary {
                         id: batch.id,
                         title: batch.title,
@@ -372,6 +366,7 @@ impl RelayStore {
                         message_count: batch.messages.len(),
                         selected_count,
                         attachment_count: batch.attachments.len(),
+                        selected_attachment_count,
                         redacted: batch.redacted,
                         char_count: rendered.chars().count(),
                         estimated_tokens: estimate_tokens(&rendered),
@@ -529,6 +524,8 @@ impl RelayStore {
                 settings.redact_speakers,
                 &settings.custom_redact_terms,
             );
+            // Auto-enable redaction when user explicitly adds a sensitive term to an active batch
+            batch.redacted = true;
             self.save_batch(&batch)?;
             let outcome = self.finalize_outcome(
                 batch,
@@ -548,10 +545,27 @@ impl RelayStore {
         selected: bool,
         sync_clipboard: bool,
     ) -> Result<ImportOutcome> {
+        self.set_messages_selected_bulk(
+            batch_id,
+            &[(message_id.to_string(), selected)],
+            sync_clipboard,
+        )
+    }
+
+    pub fn set_messages_selected_bulk(
+        &self,
+        batch_id: &str,
+        updates: &[(String, bool)],
+        sync_clipboard: bool,
+    ) -> Result<ImportOutcome> {
         let settings = self.load_settings();
         let mut batch = self.get_batch(batch_id)?;
-        if let Some(msg) = batch.messages.iter_mut().find(|m| m.id == message_id) {
-            msg.selected = selected;
+        let update_map: HashMap<&str, bool> =
+            updates.iter().map(|(id, sel)| (id.as_str(), *sel)).collect();
+        for msg in &mut batch.messages {
+            if let Some(&sel) = update_map.get(msg.id.as_str()) {
+                msg.selected = sel;
+            }
         }
         self.save_batch(&batch)?;
         self.finalize_outcome(
@@ -561,15 +575,26 @@ impl RelayStore {
         )
     }
 
-    pub fn set_prompt_prefix(
+    pub fn set_attachment_selected(
         &self,
         batch_id: &str,
-        prompt_prefix: Option<String>,
+        attachment_id: &str,
+        selected: bool,
         sync_clipboard: bool,
     ) -> Result<ImportOutcome> {
         let settings = self.load_settings();
         let mut batch = self.get_batch(batch_id)?;
-        batch.prompt_prefix = prompt_prefix.filter(|s| !s.trim().is_empty());
+        let mut found = false;
+        for att in &mut batch.attachments {
+            if att.id == attachment_id {
+                att.selected = selected;
+                found = true;
+                break;
+            }
+        }
+        if !found {
+            return Err(anyhow!("未找到附件: {attachment_id}"));
+        }
         self.save_batch(&batch)?;
         self.finalize_outcome(
             batch,
@@ -584,7 +609,13 @@ impl RelayStore {
         force: bool,
         sync_clipboard: bool,
     ) -> Result<ImportOutcome> {
-        self.run_ocr_for_batch_with_options(batch_id, force, sync_clipboard, None)
+        self.run_ocr_for_batch_with_progress(
+            batch_id,
+            force,
+            sync_clipboard,
+            None,
+            |_, _, _| {},
+        )
     }
 
     pub fn run_ocr_for_batch(
@@ -592,7 +623,13 @@ impl RelayStore {
         batch_id: &str,
         sync_clipboard: bool,
     ) -> Result<ImportOutcome> {
-        self.run_ocr_for_batch_with_options(batch_id, false, sync_clipboard, None)
+        self.run_ocr_for_batch_with_progress(
+            batch_id,
+            false,
+            sync_clipboard,
+            None,
+            |_, _, _| {},
+        )
     }
 
     pub fn run_ocr_for_batch_with_cancel(
@@ -601,49 +638,97 @@ impl RelayStore {
         sync_clipboard: bool,
         cancel: Option<&AtomicBool>,
     ) -> Result<ImportOutcome> {
-        self.run_ocr_for_batch_with_options(batch_id, false, sync_clipboard, cancel)
+        self.run_ocr_for_batch_with_progress(
+            batch_id,
+            false,
+            sync_clipboard,
+            cancel,
+            |_, _, _| {},
+        )
     }
 
-    fn run_ocr_for_batch_with_options(
+    pub fn run_ocr_for_batch_with_progress<F>(
         &self,
         batch_id: &str,
         force: bool,
         sync_clipboard: bool,
         cancel: Option<&AtomicBool>,
-    ) -> Result<ImportOutcome> {
+        mut on_progress: F,
+    ) -> Result<ImportOutcome>
+    where
+        F: FnMut(usize, usize, &str),
+    {
         let settings = self.load_settings();
         let mut batch = self.get_batch(batch_id)?;
+        let target_indices: Vec<usize> = batch
+            .attachments
+            .iter()
+            .enumerate()
+            .filter(|(_, a)| {
+                a.selected && a.kind == AttachmentKind::Image && (force || a.ocr_text.is_none())
+            })
+            .map(|(idx, _)| idx)
+            .collect();
+
+        let total = target_indices.len();
         let mut attempted = 0usize;
         let mut succeeded = 0usize;
+        let mut cancelled = false;
         let mut last_error: Option<String> = None;
 
-        for att in &mut batch.attachments {
+        for (step, idx) in target_indices.into_iter().enumerate() {
             if let Some(flag) = cancel {
                 if flag.load(Ordering::Relaxed) {
-                    return Err(anyhow!("已取消离线 OCR 识别"));
+                    cancelled = true;
+                    break;
                 }
             }
-            if att.kind == AttachmentKind::Image && (force || att.ocr_text.is_none()) {
-                attempted += 1;
-                match recognize_image_text_with_cancel(&att.path, DEFAULT_OCR_TIMEOUT, cancel) {
-                    Ok(text) => {
-                        succeeded += 1;
-                        if !text.trim().is_empty() {
-                            att.ocr_text = Some(text);
-                        } else if force {
-                            att.ocr_text = None;
+            let att_path = batch.attachments[idx].path.clone();
+            let att_name = batch.attachments[idx].file_name.clone();
+            on_progress(step, total, &att_name);
+            attempted += 1;
+            match recognize_image_text_with_cancel(&att_path, DEFAULT_OCR_TIMEOUT, cancel) {
+                Ok(text) => {
+                    succeeded += 1;
+                    if !text.trim().is_empty() {
+                        batch.attachments[idx].ocr_text = Some(text);
+                    } else if force {
+                        batch.attachments[idx].ocr_text = None;
+                    }
+                    on_progress(step + 1, total, &att_name);
+                }
+                Err(err) => {
+                    if let Some(flag) = cancel {
+                        if flag.load(Ordering::Relaxed) {
+                            cancelled = true;
+                            break;
                         }
                     }
-                    Err(err) => {
-                        if let Some(flag) = cancel {
-                            if flag.load(Ordering::Relaxed) {
-                                return Err(anyhow!("已取消离线 OCR 识别"));
-                            }
-                        }
-                        last_error = Some(err.to_string());
-                    }
+                    last_error = Some(err.to_string());
+                    on_progress(step + 1, total, &att_name);
                 }
             }
+        }
+
+        // Preserve any partial OCR progress even if cancelled midway
+        if succeeded > 0 {
+            batch.include_ocr = true;
+            batch.redaction_map = build_redaction_map(
+                &batch,
+                settings.redact_speakers,
+                &settings.custom_redact_terms,
+            );
+            let _ = self.save_batch(&batch);
+        }
+
+        if cancelled {
+            return Err(anyhow!(
+                if succeeded > 0 {
+                    format!("已取消离线 OCR（已保留前 {succeeded} 张图片识别结果）")
+                } else {
+                    "已取消离线 OCR 识别".to_string()
+                }
+            ));
         }
 
         if attempted > 0 && succeeded == 0 {
@@ -672,6 +757,19 @@ impl RelayStore {
         source_id: &str,
         sync_clipboard: bool,
     ) -> Result<ImportOutcome> {
+        Ok(self
+            .merge_batches_detailed(target_id, source_id, sync_clipboard)?
+            .outcome)
+    }
+
+    /// Chronologically merges two batches (earlier messages first, later messages second),
+    /// deduplicating overlapping boundary messages while preserving target's sticky redaction placeholders.
+    pub fn merge_batches_detailed(
+        &self,
+        target_id: &str,
+        source_id: &str,
+        sync_clipboard: bool,
+    ) -> Result<MergeOutcome> {
         if target_id == source_id {
             return Err(anyhow!("不能将同一批次合并到自身"));
         }
@@ -679,25 +777,116 @@ impl RelayStore {
         let mut target = self.get_batch(target_id)?;
         let source = self.get_batch(source_id)?;
 
-        target.messages.extend(source.messages);
-        target.attachments.extend(source.attachments);
-        if !source.raw_text.is_empty() {
-            if !target.raw_text.is_empty() {
-                target.raw_text.push_str("\n\n");
+        let reordered = source.created_at < target.created_at;
+        let (first_msgs, second_msgs, first_raw, second_raw, first_atts, second_atts) =
+            if reordered {
+                (
+                    source.messages,
+                    target.messages,
+                    source.raw_text,
+                    target.raw_text,
+                    source.attachments,
+                    target.attachments,
+                )
+            } else {
+                (
+                    target.messages,
+                    source.messages,
+                    target.raw_text,
+                    source.raw_text,
+                    target.attachments,
+                    source.attachments,
+                )
+            };
+
+        // Deduplicate overlapping messages across batch boundaries while preserving order
+        let mut merged_msgs = first_msgs;
+        let mut existing_sigs: HashSet<(Option<String>, Option<String>, String)> = merged_msgs
+            .iter()
+            .map(|m| {
+                (
+                    m.speaker.clone(),
+                    m.timestamp.clone(),
+                    m.content.trim().to_string(),
+                )
+            })
+            .collect();
+        let mut deduplicated_count = 0usize;
+        for msg in second_msgs {
+            let sig = (
+                msg.speaker.clone(),
+                msg.timestamp.clone(),
+                msg.content.trim().to_string(),
+            );
+            if existing_sigs.contains(&sig) {
+                deduplicated_count += 1;
+                continue;
             }
-            target.raw_text.push_str(&source.raw_text);
+            existing_sigs.insert(sig);
+            merged_msgs.push(msg);
         }
+
+        // Deduplicate attachments by path
+        let mut merged_atts = first_atts;
+        let mut seen_att_paths: HashSet<PathBuf> =
+            merged_atts.iter().map(|a| a.path.clone()).collect();
+        for att in second_atts {
+            if seen_att_paths.insert(att.path.clone()) {
+                merged_atts.push(att);
+            }
+        }
+
+        let mut merged_raw = first_raw;
+        if !second_raw.is_empty() {
+            if !merged_raw.is_empty() {
+                merged_raw.push_str("\n\n");
+            }
+            merged_raw.push_str(&second_raw);
+        }
+
+        // Keep target's sticky redaction_map entries as highest priority, then source's non-conflicting entries
+        let mut sticky_seed = target.redaction_map.clone();
+        let mut used_orig: HashSet<String> =
+            sticky_seed.iter().map(|e| e.original.clone()).collect();
+        let mut used_ph: HashSet<String> =
+            sticky_seed.iter().map(|e| e.placeholder.clone()).collect();
+        for entry in source.redaction_map {
+            if !used_orig.contains(&entry.original) && !used_ph.contains(&entry.placeholder) {
+                used_orig.insert(entry.original.clone());
+                used_ph.insert(entry.placeholder.clone());
+                sticky_seed.push(entry);
+            }
+        }
+
+        target.messages = merged_msgs;
+        target.attachments = merged_atts;
+        target.raw_text = merged_raw;
+        target.include_ocr = target.include_ocr || source.include_ocr;
+        target.redaction_map = sticky_seed;
         target.redaction_map = build_redaction_map(
             &target,
             settings.redact_speakers,
             &settings.custom_redact_terms,
         );
         self.save_batch(&target)?;
-        self.finalize_outcome(
+        let outcome = self.finalize_outcome(
             target,
             settings.default_format,
             sync_clipboard && settings.auto_copy_markdown,
-        )
+        )?;
+        Ok(MergeOutcome {
+            outcome,
+            deduplicated_count,
+            reordered,
+        })
+    }
+
+    pub fn resolve_batch_id(&self, batch_id: &str) -> Result<String> {
+        if batch_id.eq_ignore_ascii_case("latest") {
+            Ok(self.latest_batch()?.id)
+        } else {
+            Ok(batch_id.to_string())
+        }
     }
 
     pub fn restore_text(&self, batch_id: &str, text: &str) -> Result<String> {
@@ -705,8 +894,60 @@ impl RelayStore {
     }
 
     pub fn restore_text_detailed(&self, batch_id: &str, text: &str) -> Result<RestoreResult> {
-        let batch = self.get_batch(batch_id)?;
+        let resolved_id = self.resolve_batch_id(batch_id)?;
+        let batch = self.get_batch(&resolved_id)?;
         Ok(restore_redacted_text_detailed(text, &batch.redaction_map))
+    }
+
+    /// Restores placeholders in `text` using the specified batch, or automatically
+    /// matches the best recent batch containing the most matching placeholders.
+    pub fn restore_text_auto(
+        &self,
+        batch_id: Option<&str>,
+        text: &str,
+    ) -> Result<ClipboardRestoreResult> {
+        if text.trim().is_empty() {
+            return Err(anyhow!("剪贴板文本为空，没有可还原的内容"));
+        }
+
+        if let Some(id) = batch_id {
+            let resolved = self.resolve_batch_id(id)?;
+            let batch = self.get_batch(&resolved)?;
+            let res = restore_redacted_text_detailed(text, &batch.redaction_map);
+            return Ok(ClipboardRestoreResult {
+                batch_id: batch.id,
+                batch_title: batch.title,
+                restored_text: res.restored_text,
+                replaced_count: res.replaced_count,
+                remaining_placeholders: res.remaining_placeholders,
+            });
+        }
+
+        let recent = self.list_batches(15)?;
+        let mut best: Option<ClipboardRestoreResult> = None;
+        for summary in recent {
+            if let Ok(batch) = self.get_batch(&summary.id) {
+                if batch.redaction_map.is_empty() {
+                    continue;
+                }
+                let res = restore_redacted_text_detailed(text, &batch.redaction_map);
+                let is_better = match &best {
+                    None => true,
+                    Some(prev) => res.replaced_count > prev.replaced_count,
+                };
+                if is_better {
+                    best = Some(ClipboardRestoreResult {
+                        batch_id: batch.id,
+                        batch_title: batch.title,
+                        restored_text: res.restored_text,
+                        replaced_count: res.replaced_count,
+                        remaining_placeholders: res.remaining_placeholders,
+                    });
+                }
+            }
+        }
+
+        best.ok_or_else(|| anyhow!("暂无含脱敏映射的历史批次可供还原"))
     }
 
     /// Scans the shared `inbox/` folder (and macOS sandboxed ShareExtension container inbox)

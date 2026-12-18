@@ -213,6 +213,7 @@ pub fn build_extracted_payload(files: Vec<PathBuf>, extracted_dir: PathBuf) -> R
                 path,
                 kind,
                 ocr_text: None,
+                selected: true,
             }
         })
         .collect();

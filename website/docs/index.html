@@ -291,8 +291,8 @@
           </table>
 
           <ol>
-            <li>在工作台顶部点击「<strong>一键脱敏</strong>」，系统会在本地完成替换，并<strong>自动用脱敏后的内容覆盖更新剪贴板</strong>（同时智能体通过 Skill 读到的也会自动变成脱敏版）。</li>
-            <li>等 AI 生成回复或纪要后，把带 <code>[人物A]</code>、<code>[金额1]</code> 的文本贴到工作台底部的「一键还原」框中，点击按钮即可瞬间换回真实信息。</li>
+            <li>在工作台顶部点击「<strong>一键脱敏</strong>」（或在设置中开启「导入时默认自动脱敏」+ 菜单栏常驻），系统会在本地完成替换，并<strong>自动用脱敏后的内容覆盖更新剪贴板</strong>（同时智能体通过 Skill 读到的也会自动变成脱敏版）。</li>
+            <li>等 AI 生成回复或纪要并复制后，在工作台或菜单栏点击「<strong>一键还原剪贴板 (⌘⇧V)</strong>」即可瞬间换回真实信息并写回剪贴板，也可通过 CLI <code>wechat-relay restore latest --to-clipboard</code> 零明文回吐完成还原。</li>
           </ol>
         </section>
 
@@ -336,16 +336,16 @@
             右键点击 <code>WeChatRelay.app</code> 选择「打开」，或在「系统设置 → 隐私与安全性」底部点击「仍要打开」即可。
           </p>
 
-          <h3>Q3：想重新同步或更新智能体 Skill 怎么办？</h3>
+          <h3>Q3：想重新同步或移除智能体 Skill 怎么办？</h3>
           <p>
-            打开 WeChatRelay 主窗口，点击左上角的「<strong>Skill</strong>」按钮，即可重新写入最新版本的 Skill 说明文件。
+            打开 WeChatRelay 主窗口，点击右上角「<strong>设置（⌘,）</strong>」，在「启动时自动同步 Agent Skill」区域可查看写入路径、手改保护状态，并支持一键同步或移除官方 Skill。
           </p>
 
           <details class="faq-item" style="margin-top: 18px;">
             <summary>开发者与高级用户：内置 CLI 命令参考</summary>
             <p>
               WeChatRelay 同时提供原生单文件命令行工具 <code>wechat-relay</code>，支持：
-              <code>wechat-relay latest</code>（读取最新批次）、<code>wechat-relay list</code>（查看历史批次）、<code>wechat-relay attachments &lt;id&gt;</code>（获取附件路径）、<code>wechat-relay restore &lt;id&gt; --text "..."</code>（还原脱敏内容）与 <code>wechat-relay skill</code>（输出当前版本 Agent 指南）。
+              <code>wechat-relay latest</code>（读取最新批次）、<code>wechat-relay list</code>（查看历史批次）、<code>wechat-relay attachments &lt;id|latest&gt;</code>（获取已选附件路径）、<code>wechat-relay merge &lt;target&gt; &lt;source&gt;</code>（按时间正序合并并自动去重）、<code>wechat-relay ocr &lt;id|latest&gt;</code>（离线图片识别）、<code>wechat-relay restore latest --to-clipboard --text "..."</code>（零明文回吐本机还原并写入剪贴板）与 <code>wechat-relay skill</code>（输出当前版本 Agent 指南）。
             </p>
           </details>
         </section>

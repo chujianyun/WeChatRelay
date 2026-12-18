@@ -11,7 +11,29 @@ pub const MACOS_BUNDLED_CLI_PATH: &str = "/Applications/WeChatRelay.app/Contents
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct SkillInstallReport {
     pub installed_paths: Vec<PathBuf>,
+    #[serde(default)]
+    pub skipped_user_modified: Vec<PathBuf>,
     pub version: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct SkillFileStatus {
+    pub path: String,
+    pub installed: bool,
+    pub version: Option<String>,
+    pub user_modified: bool,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct SkillStatusReport {
+    pub current_version: String,
+    pub files: Vec<SkillFileStatus>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct SkillUninstallReport {
+    pub removed_paths: Vec<PathBuf>,
+    pub preserved_user_modified: Vec<PathBuf>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -51,10 +73,10 @@ Follow the printed live guide matching the installed WeChatRelay version.
 Quick commands (using `"$RELAY_BIN"`):
 - `"$RELAY_BIN" latest` — get the latest forwarded WeChat chat as Markdown (automatically redacted if the user enabled redaction)
 - `"$RELAY_BIN" list` — list recent forwarded batches
-- `"$RELAY_BIN" attachments <batch-id>` — get local file paths for images/files in a batch
-- `"$RELAY_BIN" ocr <batch-id>` — run system-native offline OCR on image attachments in a batch
-- `"$RELAY_BIN" merge <target-batch-id> <source-batch-id>` — merge two batches to bypass WeChat's 100-message forward limit
-- `"$RELAY_BIN" restore <batch-id> --text "<reply>"` — restore redacted placeholders back to real values
+- `"$RELAY_BIN" attachments <batch-id|latest>` — get local file paths for images/files in a batch
+- `"$RELAY_BIN" ocr <batch-id|latest>` — run system-native offline OCR on image attachments in a batch
+- `"$RELAY_BIN" merge <target-batch-id> <source-batch-id>` — merge two batches chronologically with dedup to bypass WeChat's 100-message forward limit
+- `"$RELAY_BIN" restore <batch-id|latest> --to-clipboard --text "<reply>"` — restore redacted placeholders directly to the user's clipboard without printing real names/amounts back to the LLM context
 "#
     )
 }
@@ -101,28 +123,31 @@ RELAY_BIN="$(command -v wechat-relay || ([ -x "{MACOS_BUNDLED_CLI_PATH}" ] && ec
    "$RELAY_BIN" attachments <batch-id> --json
    ```
 
-5. Restore redacted placeholders in a generated reply or summary:
+5. Restore redacted placeholders in a generated reply or summary (**IMPORTANT PRIVACY RULE**: always use `--to-clipboard` or `--out <file>` so real names/phones/amounts are NEVER printed back to stdout / LLM context):
    ```bash
-   "$RELAY_BIN" restore <batch-id> --text "已和[人物A]确认[金额1]方案"
-   # or via stdin:
-   printf "%s" "<generated text>" | "$RELAY_BIN" restore <batch-id>
+   "$RELAY_BIN" restore latest --to-clipboard --text "已和[人物A]确认[金额1]方案"
+   # or via stdin into clipboard:
+   printf "%s" "<generated text>" | "$RELAY_BIN" restore <batch-id> --to-clipboard
+   # or write restored final text to a local file:
+   printf "%s" "<generated text>" | "$RELAY_BIN" restore latest --out /tmp/reply.md
    ```
+   - `--to-clipboard` and `--out` only print a safe summary count to stdout (zero plaintext leakage).
 
 6. Import a WeChat exported `.zip` or `.txt` directly from CLI:
    ```bash
    "$RELAY_BIN" import /path/to/export.zip --redact
    ```
 
-7. Merge two batches (to bypass WeChat's 100-message multi-select forward limit):
+7. Merge two batches chronologically with automatic boundary deduplication (to bypass WeChat's 100-message multi-select forward limit):
    ```bash
    "$RELAY_BIN" merge <target-batch-id> <source-batch-id>
    "$RELAY_BIN" merge <target-batch-id> <source-batch-id> --no-copy --json
    ```
 
-8. Run system-native offline OCR on image attachments in a batch:
+8. Run system-native offline OCR on selected image attachments in a batch:
    ```bash
-   "$RELAY_BIN" ocr <batch-id>
-   "$RELAY_BIN" ocr <batch-id> --force --json
+   "$RELAY_BIN" ocr <batch-id|latest>
+   "$RELAY_BIN" ocr <batch-id|latest> --force --json
    ```
 
 [wechat-relay:skill] end of guide
@@ -130,38 +155,140 @@ RELAY_BIN="$(command -v wechat-relay || ([ -x "{MACOS_BUNDLED_CLI_PATH}" ] && ec
     )
 }
 
-/// Installs the bootstrap SKILL.md into `~/.agents/skills/wechat-relay/SKILL.md`
-/// and also mirrors into `~/.claude/skills/wechat-relay/SKILL.md` when `~/.claude` exists.
-pub fn install_agent_skills() -> Result<SkillInstallReport> {
-    let home = dirs::home_dir().ok_or_else(|| anyhow!("无法定位用户主目录"))?;
-    let content = bootstrap_skill_markdown();
-    let mut installed_paths = Vec::new();
+fn is_official_bootstrap_skill(content: &str) -> bool {
+    content.contains(r#"bootstrap: "true""#) || content.contains("bootstrap: true")
+}
 
-    let agents_skill = home
+fn extract_skill_version(content: &str) -> Option<String> {
+    for line in content.lines().take(20) {
+        let trimmed = line.trim();
+        if let Some(rest) = trimmed.strip_prefix("version:") {
+            let v = rest.trim().trim_matches('"').trim_matches('\'');
+            if !v.is_empty() {
+                return Some(v.to_string());
+            }
+        }
+    }
+    None
+}
+
+fn candidate_skill_paths_in_home(home: &Path) -> Vec<PathBuf> {
+    let mut paths = vec![home
         .join(".agents")
         .join("skills")
         .join(SKILL_NAME)
-        .join("SKILL.md");
-    if let Some(parent) = agents_skill.parent() {
-        fs::create_dir_all(parent)?;
-    }
-    fs::write(&agents_skill, &content)?;
-    installed_paths.push(agents_skill);
-
+        .join("SKILL.md")];
     let claude_root = home.join(".claude");
     if claude_root.exists() {
-        let claude_skill = claude_root.join("skills").join(SKILL_NAME).join("SKILL.md");
-        if let Some(parent) = claude_skill.parent() {
+        paths.push(claude_root.join("skills").join(SKILL_NAME).join("SKILL.md"));
+    }
+    paths
+}
+
+pub fn check_skill_status_in_home(home: &Path) -> SkillStatusReport {
+    let files = candidate_skill_paths_in_home(home)
+        .into_iter()
+        .map(|path| {
+            if let Ok(content) = fs::read_to_string(&path) {
+                SkillFileStatus {
+                    path: path.display().to_string(),
+                    installed: true,
+                    version: extract_skill_version(&content),
+                    user_modified: !is_official_bootstrap_skill(&content),
+                }
+            } else {
+                SkillFileStatus {
+                    path: path.display().to_string(),
+                    installed: false,
+                    version: None,
+                    user_modified: false,
+                }
+            }
+        })
+        .collect();
+    SkillStatusReport {
+        current_version: SKILL_VERSION.to_string(),
+        files,
+    }
+}
+
+pub fn check_skill_status() -> Result<SkillStatusReport> {
+    let home = dirs::home_dir().ok_or_else(|| anyhow!("无法定位用户主目录"))?;
+    Ok(check_skill_status_in_home(&home))
+}
+
+/// Installs the bootstrap SKILL.md into `~/.agents/skills/wechat-relay/SKILL.md`
+/// and mirrors into `~/.claude/skills/wechat-relay/SKILL.md` when `~/.claude` exists.
+/// Preserves user-modified files unless `force` is true.
+pub fn install_agent_skills_in_home(home: &Path, force: bool) -> Result<SkillInstallReport> {
+    let content = bootstrap_skill_markdown();
+    let mut installed_paths = Vec::new();
+    let mut skipped_user_modified = Vec::new();
+
+    for target in candidate_skill_paths_in_home(home) {
+        if !force {
+            if let Ok(existing) = fs::read_to_string(&target) {
+                if !is_official_bootstrap_skill(&existing) {
+                    skipped_user_modified.push(target);
+                    continue;
+                }
+            }
+        }
+        if let Some(parent) = target.parent() {
             fs::create_dir_all(parent)?;
         }
-        fs::write(&claude_skill, &content)?;
-        installed_paths.push(claude_skill);
+        fs::write(&target, &content)?;
+        installed_paths.push(target);
     }
 
     Ok(SkillInstallReport {
         installed_paths,
+        skipped_user_modified,
         version: SKILL_VERSION.to_string(),
     })
+}
+
+pub fn install_agent_skills_with_options(force: bool) -> Result<SkillInstallReport> {
+    let home = dirs::home_dir().ok_or_else(|| anyhow!("无法定位用户主目录"))?;
+    install_agent_skills_in_home(&home, force)
+}
+
+pub fn install_agent_skills() -> Result<SkillInstallReport> {
+    install_agent_skills_with_options(false)
+}
+
+pub fn uninstall_agent_skills_in_home(home: &Path, force: bool) -> Result<SkillUninstallReport> {
+    let mut removed_paths = Vec::new();
+    let mut preserved_user_modified = Vec::new();
+
+    for target in candidate_skill_paths_in_home(home) {
+        if !target.exists() {
+            continue;
+        }
+        if !force {
+            if let Ok(existing) = fs::read_to_string(&target) {
+                if !is_official_bootstrap_skill(&existing) {
+                    preserved_user_modified.push(target);
+                    continue;
+                }
+            }
+        }
+        fs::remove_file(&target)?;
+        if let Some(parent) = target.parent() {
+            let _ = fs::remove_dir(parent); // remove dir only if empty
+        }
+        removed_paths.push(target);
+    }
+
+    Ok(SkillUninstallReport {
+        removed_paths,
+        preserved_user_modified,
+    })
+}
+
+pub fn uninstall_agent_skills(force: bool) -> Result<SkillUninstallReport> {
+    let home = dirs::home_dir().ok_or_else(|| anyhow!("无法定位用户主目录"))?;
+    uninstall_agent_skills_in_home(&home, force)
 }
 
 fn cli_binary_name() -> &'static str {

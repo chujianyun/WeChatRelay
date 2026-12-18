@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import { getCurrentWebview } from "@tauri-apps/api/webview";
@@ -12,6 +12,7 @@ import {
   Copy,
   Eye,
   FileText,
+  FolderOpen,
   HelpCircle,
   Layers,
   MoreHorizontal,
@@ -32,11 +33,18 @@ import type {
   BatchSummary,
   ChatBatch,
   CliInstallStatus,
+  ClipboardRestoreResult,
   ImportOutcome,
   InboxImportError,
+  MergeOutcome,
+  OcrErrorPayload,
+  OcrProgressPayload,
   OutputFormat,
+  RedactionEntry,
   RestoreResult,
   SkillInstallReport,
+  SkillStatusReport,
+  SkillUninstallReport,
   UpdateCheckResult,
 } from "./types";
 import { FeedbackModal } from "./FeedbackModal";
@@ -54,6 +62,61 @@ type ConfirmDialogState =
   | { kind: "clear-all" }
   | null;
 
+interface SelectionPopoverState {
+  text: string;
+  x: number;
+  y: number;
+}
+
+function escapeRegExp(s: string): string {
+  return s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+}
+
+function renderHighlightedPreview(
+  text: string,
+  redacted: boolean,
+  entries: RedactionEntry[]
+) {
+  if (!redacted || !text) {
+    return text;
+  }
+  const active = entries.filter((e) => !e.excluded && e.placeholder.trim().length > 0);
+  if (active.length === 0) {
+    return text;
+  }
+  const byPlaceholder = new Map<string, RedactionEntry>();
+  for (const e of active) {
+    byPlaceholder.set(e.placeholder, e);
+  }
+  const pattern = active
+    .map((e) => escapeRegExp(e.placeholder))
+    .sort((a, b) => b.length - a.length)
+    .join("|");
+  if (!pattern) return text;
+
+  const regex = new RegExp(`(${pattern})`, "g");
+  const parts = text.split(regex);
+  return parts.map((part, idx) => {
+    const entry = byPlaceholder.get(part);
+    if (!entry) return part;
+    return (
+      <mark
+        key={`${idx}-${part}`}
+        className="placeholder-mark"
+        title={`原词：${entry.original}`}
+      >
+        {part}
+      </mark>
+    );
+  });
+}
+
+function formatRelativeSeconds(sec: number): string {
+  if (sec < 60) return `${Math.max(1, Math.round(sec))} 秒前`;
+  const mins = Math.round(sec / 60);
+  return `${mins} 分钟前`;
+}
+
 export default function App() {
   const [batches, setBatches] = useState<BatchSummary[]>([]);
   const [activeBatch, setActiveBatch] = useState<ChatBatch | null>(null);
@@ -61,31 +124,49 @@ export default function App() {
   const [rendered, setRendered] = useState("");
   const [tokens, setTokens] = useState(0);
   const [statusMsg, setStatusMsg] = useState(
-    "就绪：在微信中多选转发到 WeChatRelay，或直接拖入 .zip / .txt / .md 文件"
+    "就绪：微信多选转发到 WeChatRelay，或拖入 .zip / .txt / .md 文件"
   );
+
+  // Restore states
+  const [manualRestoreOpen, setManualRestoreOpen] = useState(false);
   const [restoreInput, setRestoreInput] = useState("");
   const [restoreOutput, setRestoreOutput] = useState("");
   const [restoreRemaining, setRestoreRemaining] = useState<string[]>([]);
   const [restoreCopiedFlag, setRestoreCopiedFlag] = useState(false);
+  const [clipRestoreBanner, setClipRestoreBanner] =
+    useState<ClipboardRestoreResult | null>(null);
 
+  // Filters & selection quick-redact
+  const [speakerFilter, setSpeakerFilter] = useState<string>("all");
+  const [showNoise, setShowNoise] = useState(false);
+  const [selectionPopover, setSelectionPopover] =
+    useState<SelectionPopoverState | null>(null);
+
+  // Continuous forward merge suggestion
+  const [dismissedMergePair, setDismissedMergePair] = useState<string | null>(null);
+
+  // Settings, CLI & Skill status
   const [settings, setSettings] = useState<AppSettings | null>(null);
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [cliStatus, setCliStatus] = useState<CliInstallStatus | null>(null);
+  const [skillStatus, setSkillStatus] = useState<SkillStatusReport | null>(null);
   const [installingCli, setInstallingCli] = useState(false);
   const [newTermInput, setNewTermInput] = useState("");
   const [quickTermInput, setQuickTermInput] = useState("");
 
+  // OCR progress
+  const [ocrRunning, setOcrRunning] = useState(false);
+  const [ocrProgress, setOcrProgress] = useState<OcrProgressPayload | null>(null);
+
+  // UI flags & modals
   const [copiedFlag, setCopiedFlag] = useState(false);
   const [updateInfo, setUpdateInfo] = useState<UpdateCheckResult | null>(null);
   const [updateBannerDismissed, setUpdateBannerDismissed] = useState(false);
   const [checkingUpdate, setCheckingUpdate] = useState(false);
   const [feedbackOpen, setFeedbackOpen] = useState(false);
-
   const [inboxErrors, setInboxErrors] = useState<InboxImportError[]>([]);
-  const [ocrRunning, setOcrRunning] = useState(false);
   const [redactionExpanded, setRedactionExpanded] = useState(false);
   const [isDragOver, setIsDragOver] = useState(false);
-
   const [contextMenu, setContextMenu] = useState<ContextMenuState | null>(null);
   const [confirmDialog, setConfirmDialog] = useState<ConfirmDialogState>(null);
   const [renameTarget, setRenameTarget] = useState<{
@@ -109,6 +190,9 @@ export default function App() {
     setRendered(out);
     setTokens(est);
     setRestoreRemaining([]);
+    setSpeakerFilter("all");
+    setShowNoise(false);
+    setSelectionPopover(null);
   }, []);
 
   const refreshList = useCallback(
@@ -130,10 +214,14 @@ export default function App() {
     [loadBatch]
   );
 
-  const refreshCliStatus = useCallback(async () => {
+  const refreshCliAndSkillStatus = useCallback(async () => {
     try {
-      const status = await invoke<CliInstallStatus>("check_cli_status");
-      setCliStatus(status);
+      const [cli, skill] = await Promise.all([
+        invoke<CliInstallStatus>("check_cli_status"),
+        invoke<SkillStatusReport>("check_skill_status"),
+      ]);
+      setCliStatus(cli);
+      setSkillStatus(skill);
     } catch {
       // ignore
     }
@@ -164,7 +252,7 @@ export default function App() {
       setFormat(s.default_format);
     });
     void refreshList();
-    void refreshCliStatus();
+    void refreshCliAndSkillStatus();
     void invoke<UpdateCheckResult>("check_update")
       .then((res) => {
         setUpdateInfo(res);
@@ -193,6 +281,52 @@ export default function App() {
         setUpdateBannerDismissed(false);
       }
     });
+
+    const unlistenOcrProgress = listen<OcrProgressPayload>("ocr-progress", (event) => {
+      setOcrRunning(true);
+      setOcrProgress(event.payload);
+      setStatusMsg(
+        `后台离线 OCR（${event.payload.done}/${event.payload.total}）：${event.payload.current_file}`
+      );
+    });
+
+    const unlistenOcrFinished = listen<ImportOutcome>("ocr-finished", (event) => {
+      setOcrRunning(false);
+      setOcrProgress(null);
+      const outcome = event.payload;
+      if (activeBatchRef.current?.id === outcome.batch.id) {
+        void syncOutcome(outcome, `离线 OCR 完成 · ${outcome.summary_line}`);
+      } else {
+        setStatusMsg(`后台离线 OCR 完成 · ${outcome.summary_line}`);
+      }
+      void refreshList();
+    });
+
+    const unlistenOcrError = listen<OcrErrorPayload>("ocr-error", (event) => {
+      setOcrRunning(false);
+      setOcrProgress(null);
+      setStatusMsg(`OCR 提示：${event.payload.error}`);
+      if (activeBatchRef.current?.id === event.payload.batch_id) {
+        void loadBatch(event.payload.batch_id, formatRef.current);
+      }
+    });
+
+    const unlistenSettings = listen<AppSettings>("settings-updated", (event) => {
+      setSettings(event.payload);
+    });
+
+    const unlistenClipRestored = listen<ClipboardRestoreResult>(
+      "clipboard-restored",
+      (event) => {
+        const res = event.payload;
+        setClipRestoreBanner(res);
+        setStatusMsg(
+          res.replaced_count > 0
+            ? `托盘一键还原完成：替换 ${res.replaced_count} 处并写回剪贴板（匹配「${res.batch_title}」）`
+            : "剪贴板中未检测到可还原的脱敏占位符"
+        );
+      }
+    );
 
     const unlistenDragDrop = getCurrentWebview().onDragDropEvent((event) => {
       const payload = event.payload;
@@ -224,9 +358,14 @@ export default function App() {
       void unlistenImport.then((fn) => fn());
       void unlistenInboxErr.then((fn) => fn());
       void unlistenUpdate.then((fn) => fn());
+      void unlistenOcrProgress.then((fn) => fn());
+      void unlistenOcrFinished.then((fn) => fn());
+      void unlistenOcrError.then((fn) => fn());
+      void unlistenSettings.then((fn) => fn());
+      void unlistenClipRestored.then((fn) => fn());
       void unlistenDragDrop.then((fn) => fn());
     };
-  }, [refreshList, refreshCliStatus]);
+  }, [loadBatch, refreshCliAndSkillStatus, refreshList, syncOutcome]);
 
   useEffect(() => {
     if (!contextMenu) return;
@@ -265,7 +404,39 @@ export default function App() {
     setTimeout(() => setCopiedFlag(false), 1200);
   }, []);
 
-  // Global keyboard shortcuts (P1-7)
+  const handleRestoreClipboard = useCallback(async () => {
+    try {
+      const result = await invoke<ClipboardRestoreResult>("restore_clipboard", {
+        batchId: activeBatchRef.current?.id ?? null,
+      });
+      setClipRestoreBanner(result);
+      if (result.replaced_count > 0) {
+        setRestoreCopiedFlag(true);
+        setStatusMsg(
+          result.remaining_placeholders.length > 0
+            ? `已一键还原剪贴板 ${result.replaced_count} 处（仍有 ${result.remaining_placeholders.length} 个未识别占位符）`
+            : `已一键还原剪贴板 ${result.replaced_count} 处（0 处遗漏，可直接回微信 ⌘V）`
+        );
+        setTimeout(() => setRestoreCopiedFlag(false), 1500);
+      } else {
+        setStatusMsg("剪贴板中未找到当前批次的脱敏占位符");
+      }
+    } catch (e) {
+      setStatusMsg(`一键还原剪贴板失败：${String(e)}`);
+    }
+  }, []);
+
+  const handleFormatChange = useCallback(
+    async (next: OutputFormat) => {
+      setFormat(next);
+      if (activeBatchRef.current) {
+        await loadBatch(activeBatchRef.current.id, next);
+      }
+    },
+    [loadBatch]
+  );
+
+  // Native keyboard shortcuts
   useEffect(() => {
     const isEditableElement = (el: EventTarget | null) => {
       if (!(el instanceof HTMLElement)) return false;
@@ -275,6 +446,10 @@ export default function App() {
 
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.key === "Escape") {
+        if (selectionPopover) {
+          setSelectionPopover(null);
+          return;
+        }
         if (contextMenu) {
           setContextMenu(null);
           return;
@@ -298,12 +473,65 @@ export default function App() {
         return;
       }
 
+      const hasModal =
+        settingsOpen || feedbackOpen || Boolean(confirmDialog) || Boolean(renameTarget);
       const mod = e.metaKey || e.ctrlKey;
+
+      // Up / Down arrows to navigate history batches when not editing text
+      if (!mod && !hasModal && !isEditableElement(e.target)) {
+        if (e.key === "ArrowDown" || e.key === "ArrowUp") {
+          if (batches.length > 1 && activeBatchRef.current) {
+            const idx = batches.findIndex((b) => b.id === activeBatchRef.current?.id);
+            if (idx >= 0) {
+              const nextIdx =
+                e.key === "ArrowDown"
+                  ? Math.min(batches.length - 1, idx + 1)
+                  : Math.max(0, idx - 1);
+              if (nextIdx !== idx) {
+                e.preventDefault();
+                void loadBatch(batches[nextIdx].id, formatRef.current);
+              }
+            }
+          }
+          return;
+        }
+      }
+
       if (!mod) return;
-      const hasModal = settingsOpen || feedbackOpen || Boolean(confirmDialog) || Boolean(renameTarget);
+
+      // Cmd/Ctrl + , : toggle settings drawer
+      if (e.key === ",") {
+        e.preventDefault();
+        if (!settingsOpen) {
+          void refreshCliAndSkillStatus();
+        }
+        setSettingsOpen((v) => !v);
+        return;
+      }
+
+      if (hasModal) return;
+
+      // Cmd/Ctrl + 1/2/3 : switch output format
+      if (!e.shiftKey && !e.altKey && !isEditableElement(e.target)) {
+        if (e.key === "1") {
+          e.preventDefault();
+          void handleFormatChange("markdown");
+          return;
+        }
+        if (e.key === "2") {
+          e.preventDefault();
+          void handleFormatChange("xml");
+          return;
+        }
+        if (e.key === "3") {
+          e.preventDefault();
+          void handleFormatChange("plain");
+          return;
+        }
+      }
 
       // Cmd/Ctrl + Shift + R: toggle redaction
-      if (e.shiftKey && e.key.toLowerCase() === "r" && !hasModal) {
+      if (e.shiftKey && e.key.toLowerCase() === "r") {
         if (activeBatchRef.current) {
           e.preventDefault();
           void handleToggleRedact();
@@ -311,8 +539,15 @@ export default function App() {
         return;
       }
 
+      // Cmd/Ctrl + Shift + V: one-click restore clipboard
+      if (e.shiftKey && e.key.toLowerCase() === "v" && !isEditableElement(e.target)) {
+        e.preventDefault();
+        void handleRestoreClipboard();
+        return;
+      }
+
       // Cmd/Ctrl + C (only when not in input/textarea and no selected text)
-      if (!e.shiftKey && !e.altKey && e.key.toLowerCase() === "c" && !hasModal) {
+      if (!e.shiftKey && !e.altKey && e.key.toLowerCase() === "c") {
         if (isEditableElement(e.target)) return;
         const selection = window.getSelection()?.toString() ?? "";
         if (selection.length > 0) return;
@@ -324,7 +559,7 @@ export default function App() {
       }
 
       // Cmd/Ctrl + Backspace: delete current batch (with confirmation)
-      if (e.key === "Backspace" && !hasModal) {
+      if (e.key === "Backspace") {
         if (isEditableElement(e.target)) return;
         const current = activeBatchRef.current;
         if (current) {
@@ -345,10 +580,61 @@ export default function App() {
     contextMenu,
     feedbackOpen,
     handleCopy,
+    handleFormatChange,
+    handleRestoreClipboard,
     handleToggleRedact,
+    loadBatch,
+    refreshCliAndSkillStatus,
     renameTarget,
+    selectionPopover,
     settingsOpen,
   ]);
+
+  // Continuous forward merge candidate (within 180s between top two batches)
+  const mergeCandidate = useMemo(() => {
+    if (batches.length < 2) return null;
+    const newest = batches[0];
+    const previous = batches[1];
+    const pairKey = `${newest.id}:${previous.id}`;
+    if (dismissedMergePair === pairKey) return null;
+    if (activeBatch && activeBatch.id !== newest.id && activeBatch.id !== previous.id) {
+      return null;
+    }
+    const diffSec =
+      (new Date(newest.created_at).getTime() - new Date(previous.created_at).getTime()) /
+      1000;
+    if (diffSec < 0 || diffSec > 180) return null;
+    return { newest, previous, diffSec, pairKey };
+  }, [activeBatch, batches, dismissedMergePair]);
+
+  const speakers = useMemo(() => {
+    if (!activeBatch) return [];
+    const set = new Set<string>();
+    for (const m of activeBatch.messages) {
+      if (m.speaker && m.speaker.trim()) set.add(m.speaker.trim());
+    }
+    return Array.from(set);
+  }, [activeBatch]);
+
+  const noiseCount = useMemo(
+    () => activeBatch?.messages.filter((m) => m.is_noise).length ?? 0,
+    [activeBatch]
+  );
+
+  const visibleMessages = useMemo(() => {
+    if (!activeBatch) return [];
+    return activeBatch.messages.filter((m) => {
+      if (!showNoise && m.is_noise) return false;
+      if (speakerFilter !== "all" && m.speaker?.trim() !== speakerFilter) return false;
+      return true;
+    });
+  }, [activeBatch, showNoise, speakerFilter]);
+
+  const selectedImageCount = useMemo(
+    () =>
+      activeBatch?.attachments.filter((a) => a.selected && a.kind === "image").length ?? 0,
+    [activeBatch]
+  );
 
   const handleToggleMessage = async (msgId: string, selected: boolean) => {
     if (!activeBatch) return;
@@ -358,6 +644,89 @@ export default function App() {
       selected,
     });
     await syncOutcome(outcome);
+  };
+
+  const handleBulkToggleVisible = async () => {
+    if (!activeBatch || visibleMessages.length === 0) return;
+    const allSelected = visibleMessages.every((m) => m.selected);
+    const updates: [string, boolean][] = visibleMessages.map((m) => [m.id, !allSelected]);
+    const outcome = await invoke<ImportOutcome>("set_messages_selected_bulk", {
+      batchId: activeBatch.id,
+      updates,
+    });
+    await syncOutcome(
+      outcome,
+      !allSelected
+        ? `已全选当前视图 ${updates.length} 条消息`
+        : `已取消勾选当前视图 ${updates.length} 条消息`
+    );
+  };
+
+  const handleToggleAttachment = async (attachmentId: string, selected: boolean) => {
+    if (!activeBatch) return;
+    try {
+      const outcome = await invoke<ImportOutcome>("set_attachment_selected", {
+        batchId: activeBatch.id,
+        attachmentId,
+        selected,
+      });
+      await syncOutcome(
+        outcome,
+        selected ? "已将附件纳入 AI 上下文" : "已排除该附件（不会发给 AI）"
+      );
+      await refreshList(outcome.batch.id);
+    } catch (e) {
+      setStatusMsg(`更新附件状态失败：${String(e)}`);
+    }
+  };
+
+  const handleRevealAttachment = async (path: string) => {
+    try {
+      await invoke("reveal_in_finder", { path });
+    } catch (e) {
+      setStatusMsg(`定位附件失败：${String(e)}`);
+    }
+  };
+
+  const handleMessageMouseUp = () => {
+    const sel = window.getSelection();
+    const text = sel?.toString().trim() ?? "";
+    if (!text || text.length > 40 || text.includes("\n") || !sel || sel.rangeCount === 0) {
+      setSelectionPopover(null);
+      return;
+    }
+    const rect = sel.getRangeAt(0).getBoundingClientRect();
+    if (rect.width === 0 && rect.height === 0) {
+      setSelectionPopover(null);
+      return;
+    }
+    setSelectionPopover({
+      text,
+      x: Math.min(Math.max(rect.left + rect.width / 2, 80), window.innerWidth - 80),
+      y: Math.max(rect.top - 8, 44),
+    });
+  };
+
+  const handleQuickAddTermValue = async (rawTerm: string) => {
+    const term = rawTerm.trim();
+    if (!term) return;
+    try {
+      const outcome = await invoke<ImportOutcome | null>("add_custom_redact_term", {
+        batchId: activeBatch?.id ?? null,
+        term,
+      });
+      setQuickTermInput("");
+      setSelectionPopover(null);
+      window.getSelection()?.removeAllRanges();
+      const updatedSettings = await invoke<AppSettings>("get_settings");
+      setSettings(updatedSettings);
+      if (outcome) {
+        await syncOutcome(outcome, `已将「${term}」加入脱敏（原有占位符编号已锁定）`);
+        await refreshList(outcome.batch.id);
+      }
+    } catch (e) {
+      setStatusMsg(`添加敏感词失败：${String(e)}`);
+    }
   };
 
   const handleToggleRedactionEntry = async (placeholder: string, excluded: boolean) => {
@@ -374,55 +743,37 @@ export default function App() {
     }
   };
 
-  const handleQuickAddRedactTerm = async () => {
-    const term = quickTermInput.trim();
-    if (!term) return;
-    try {
-      const outcome = await invoke<ImportOutcome | null>("add_custom_redact_term", {
-        batchId: activeBatch?.id ?? null,
-        term,
-      });
-      setQuickTermInput("");
-      const updatedSettings = await invoke<AppSettings>("get_settings");
-      setSettings(updatedSettings);
-      if (outcome) {
-        await syncOutcome(outcome, `已添加敏感词「${term}」并重算脱敏`);
-        await refreshList(outcome.batch.id);
-      }
-    } catch (e) {
-      setStatusMsg(`添加敏感词失败：${String(e)}`);
-    }
-  };
-
   const handleRunOcr = async () => {
     if (!activeBatch || ocrRunning) return;
     setOcrRunning(true);
-    setStatusMsg("正在使用系统离线 OCR 识别图片文字（单张上限 15 秒）…");
+    setOcrProgress({
+      batch_id: activeBatch.id,
+      done: 0,
+      total: selectedImageCount,
+      current_file: "",
+    });
+    setStatusMsg("正在后台运行系统离线 OCR（不阻塞新转发，可随时取消）…");
     try {
       const outcome = await invoke<ImportOutcome>("run_ocr", {
         batchId: activeBatch.id,
+        force: false,
       });
-      await syncOutcome(outcome, `OCR 完成 · ${outcome.summary_line}`);
+      await syncOutcome(outcome, `离线 OCR 完成 · ${outcome.summary_line}`);
     } catch (e) {
       setStatusMsg(`OCR 提示：${String(e)}`);
+      await loadBatch(activeBatch.id, formatRef.current);
     } finally {
       setOcrRunning(false);
+      setOcrProgress(null);
     }
   };
 
   const handleCancelOcr = async () => {
     try {
       await invoke("cancel_ocr");
-      setStatusMsg("正在取消离线 OCR…");
+      setStatusMsg("正在取消离线 OCR（已识别图片结果将保留）…");
     } catch {
       // ignore
-    }
-  };
-
-  const handleFormatChange = async (next: OutputFormat) => {
-    setFormat(next);
-    if (activeBatch) {
-      await loadBatch(activeBatch.id, next);
     }
   };
 
@@ -436,14 +787,43 @@ export default function App() {
     }
   };
 
-  const handleInstallSkill = async () => {
+  const handleInstallSkill = async (force = false) => {
     try {
-      const report = await invoke<SkillInstallReport>("install_skill");
+      const report = await invoke<SkillInstallReport>("install_skill", { force });
+      await refreshCliAndSkillStatus();
+      if (report.skipped_user_modified.length > 0 && report.installed_paths.length === 0) {
+        setStatusMsg("检测到你手动修改过 Skill 文件，已保留原内容未覆盖");
+      } else {
+        setStatusMsg(
+          `Agent Skill v${report.version} 已同步${
+            report.skipped_user_modified.length > 0
+              ? `（已保护 ${report.skipped_user_modified.length} 个手改文件）`
+              : ""
+          }`
+        );
+      }
+    } catch (e) {
+      setStatusMsg(`同步 Skill 失败：${String(e)}`);
+    }
+  };
+
+  const handleUninstallSkill = async () => {
+    try {
+      const report = await invoke<SkillUninstallReport>("uninstall_skill", {
+        force: false,
+      });
+      await refreshCliAndSkillStatus();
       setStatusMsg(
-        `Agent Skill v${report.version} 已安装到 ${report.installed_paths.join(", ")}`
+        report.removed_paths.length > 0
+          ? `已移除 ${report.removed_paths.length} 个官方 Skill 文件${
+              report.preserved_user_modified.length > 0
+                ? `（已保留 ${report.preserved_user_modified.length} 个手改文件）`
+                : ""
+            }`
+          : "未找到可移除的官方 Skill 文件（手改文件已受保护）"
       );
     } catch (e) {
-      setStatusMsg(`安装 Skill 失败：${String(e)}`);
+      setStatusMsg(`移除 Skill 失败：${String(e)}`);
     }
   };
 
@@ -488,7 +868,7 @@ export default function App() {
     await invoke("open_external_url", { url });
   };
 
-  const handleRestoreAndCopy = async () => {
+  const handleRestoreManual = async () => {
     if (!activeBatch || !restoreInput.trim()) return;
     try {
       const result = await invoke<RestoreResult>("restore_text_detailed", {
@@ -510,16 +890,21 @@ export default function App() {
     }
   };
 
-  const handleMergeIntoPrevious = async (source: BatchSummary, index: number) => {
-    if (index <= 0 || !batches[index - 1]) return;
-    const target = batches[index - 1];
+  const handleMergePair = async (target: BatchSummary, source: BatchSummary) => {
     try {
-      const outcome = await invoke<ImportOutcome>("merge_batches", {
+      const merged = await invoke<MergeOutcome>("merge_batches_detailed", {
         targetId: target.id,
         sourceId: source.id,
       });
       await invoke("delete_batch", { batchId: source.id });
-      await syncOutcome(outcome, `已将「${source.title}」合并到「${target.title}」`);
+      const dedupText =
+        merged.deduplicated_count > 0
+          ? `，自动去重 ${merged.deduplicated_count} 条重叠消息`
+          : "";
+      await syncOutcome(
+        merged.outcome,
+        `已按时间正序合并「${source.title}」与「${target.title}」${dedupText}`
+      );
       await refreshList(target.id);
     } catch (e) {
       setStatusMsg(`合并批次失败：${String(e)}`);
@@ -604,24 +989,30 @@ export default function App() {
   ) => {
     e.preventDefault();
     e.stopPropagation();
-    const x = Math.min(e.clientX, window.innerWidth - 180);
-    const y = Math.min(e.clientY, window.innerHeight - 140);
+    const x = Math.min(e.clientX, window.innerWidth - 190);
+    const y = Math.min(e.clientY, window.innerHeight - 150);
     setContextMenu({ batch, index, x, y });
   };
 
   const activeRedactionCount =
     activeBatch?.redaction_map.filter((e) => !e.excluded).length ?? 0;
 
+  const ocrButtonLabel = ocrRunning
+    ? ocrProgress && ocrProgress.total > 0
+      ? `OCR ${ocrProgress.done}/${ocrProgress.total}…`
+      : "识别中…"
+    : `离线 OCR (${selectedImageCount}图)`;
+
   return (
-    <div className="layout">
-      <aside className="sidebar">
-        <div className="sidebar-header">
-          <div className="brand">
-            <span className="brand-dot" />
-            WeChatRelay
-          </div>
-          {updateInfo?.has_update && (
-            <div style={{ display: "flex", gap: 5 }}>
+    <div className="app-shell">
+      <div className="layout">
+        <aside className="sidebar">
+          <div className="sidebar-header">
+            <div className="brand">
+              <span className="brand-dot" />
+              WeChatRelay
+            </div>
+            {updateInfo?.has_update && (
               <button
                 className="btn btn-sm btn-primary"
                 onClick={() => {
@@ -636,416 +1027,639 @@ export default function App() {
                 <ArrowUpCircle size={13} />
                 更新
               </button>
-            </div>
-          )}
-        </div>
+            )}
+          </div>
 
-        <div className="sidebar-actions">
-          <button className="btn" style={{ flex: 1 }} onClick={handleImportClipboard}>
-            <Clipboard size={13} />
-            从剪贴板导入
-          </button>
-          <button
-            className="btn btn-icon"
-            onClick={() => void refreshList()}
-            title="刷新批次列表"
-          >
-            <RefreshCw size={13} />
-          </button>
-        </div>
-
-        <div className="batch-list">
-          {batches.map((item, idx) => (
-            <div
-              key={item.id}
-              className={`batch-item ${activeBatch?.id === item.id ? "active" : ""}`}
-              onClick={() => void loadBatch(item.id, format)}
-              onContextMenu={(e) => openBatchMenu(e, item, idx)}
+          <div className="sidebar-actions">
+            <button className="btn" style={{ flex: 1 }} onClick={handleImportClipboard}>
+              <Clipboard size={13} />
+              从剪贴板导入
+            </button>
+            <button
+              className="btn btn-icon"
+              onClick={() => void refreshList()}
+              title="刷新批次列表"
             >
-              <div className="batch-title">
-                <span className="batch-title-text" title={item.title}>
-                  {item.title}
-                </span>
-                <div className="batch-title-right">
-                  {item.redacted && <span className="badge badge-amber">脱敏</span>}
-                  <button
-                    type="button"
-                    className="batch-more-btn"
-                    title="更多操作"
-                    onClick={(e) => openBatchMenu(e, item, idx)}
-                  >
-                    <MoreHorizontal size={14} />
-                  </button>
+              <RefreshCw size={13} />
+            </button>
+          </div>
+
+          <div className="batch-list">
+            {batches.map((item, idx) => (
+              <div
+                key={item.id}
+                className={`batch-item ${activeBatch?.id === item.id ? "active" : ""}`}
+                onClick={() => void loadBatch(item.id, format)}
+                onContextMenu={(e) => openBatchMenu(e, item, idx)}
+              >
+                <div className="batch-title">
+                  <span className="batch-title-text" title={item.title}>
+                    {item.title}
+                  </span>
+                  <div className="batch-title-right">
+                    {item.redacted && <span className="badge badge-amber">脱敏</span>}
+                    <button
+                      type="button"
+                      className="batch-more-btn"
+                      title="更多操作"
+                      onClick={(e) => openBatchMenu(e, item, idx)}
+                    >
+                      <MoreHorizontal size={14} />
+                    </button>
+                  </div>
+                </div>
+                <div className="batch-meta">
+                  {item.selected_count}/{item.message_count} 条 ·{" "}
+                  {item.selected_attachment_count ?? item.attachment_count} 附件 · ~
+                  {item.estimated_tokens} tok
                 </div>
               </div>
-              <div className="batch-meta">
-                {item.selected_count}/{item.message_count} 条 · {item.attachment_count} 附件 · ~
-                {item.estimated_tokens} tok
+            ))}
+          </div>
+        </aside>
+
+        <main className="main">
+          {/* Minimal 4-action topbar */}
+          <div className="topbar">
+            <div className="toolbar-group">
+              <button
+                className={`btn ${activeBatch?.redacted ? "btn-active" : ""}`}
+                onClick={() => void handleToggleRedact()}
+                disabled={!activeBatch}
+                title="快捷键 ⌘⇧R / Ctrl+Shift+R"
+              >
+                <Shield size={14} />
+                {activeBatch?.redacted ? "已脱敏（切回原文）" : "一键脱敏"}
+              </button>
+
+              {(selectedImageCount > 0 || ocrRunning) && (
+                <>
+                  <button
+                    className="btn"
+                    onClick={() => void handleRunOcr()}
+                    disabled={!activeBatch || selectedImageCount === 0 || ocrRunning}
+                  >
+                    <Eye size={14} />
+                    {ocrButtonLabel}
+                  </button>
+                  {ocrRunning && (
+                    <button
+                      className="btn btn-danger btn-sm"
+                      onClick={() => void handleCancelOcr()}
+                    >
+                      取消
+                    </button>
+                  )}
+                </>
+              )}
+
+              <div className="segmented" role="group" aria-label="输出格式">
+                {(
+                  [
+                    ["markdown", "MD"],
+                    ["xml", "XML"],
+                    ["plain", "纯文本"],
+                  ] as [OutputFormat, string][]
+                ).map(([val, label]) => (
+                  <button
+                    key={val}
+                    type="button"
+                    className={`seg-btn ${format === val ? "active" : ""}`}
+                    onClick={() => void handleFormatChange(val)}
+                  >
+                    {label}
+                  </button>
+                ))}
               </div>
             </div>
-          ))}
-        </div>
-      </aside>
 
-      <main className="main">
-        <div className="topbar">
-          <div className="toolbar-group">
-            <button
-              className={`btn ${activeBatch?.redacted ? "btn-active" : ""}`}
-              onClick={() => void handleToggleRedact()}
-              disabled={!activeBatch}
-              title="快捷键 ⌘⇧R / Ctrl+Shift+R"
-            >
-              <Shield size={14} />
-              {activeBatch?.redacted ? "已脱敏（切回原文）" : "一键脱敏"}
-            </button>
-
-            <button
-              className="btn"
-              onClick={() => void handleRunOcr()}
-              disabled={
-                !activeBatch || activeBatch.attachments.length === 0 || ocrRunning
-              }
-            >
-              <Eye size={14} />
-              {ocrRunning ? "识别中…" : "离线图片 OCR"}
-            </button>
-
-            {ocrRunning && (
+            <div className="toolbar-group">
               <button
-                className="btn btn-danger btn-sm"
-                onClick={() => void handleCancelOcr()}
+                className="btn btn-primary"
+                onClick={() => void handleCopy()}
+                disabled={!activeBatch}
+                title="快捷键 ⌘C / Ctrl+C"
               >
-                取消 OCR
+                {copiedFlag ? (
+                  <Check size={14} style={{ color: "var(--ok)" }} />
+                ) : (
+                  <Copy size={14} />
+                )}
+                {copiedFlag ? "已复制" : "复制给 AI"}
               </button>
-            )}
-
-            <select
-              className="btn select-native"
-              value={format}
-              onChange={(e) => void handleFormatChange(e.target.value as OutputFormat)}
-            >
-              <option value="markdown">Markdown</option>
-              <option value="xml">XML Context</option>
-              <option value="plain">纯文本</option>
-            </select>
-          </div>
-
-          <div className="toolbar-group">
-            {settings && (
               <button
-                className="btn"
-                onClick={() =>
-                  void updateSettings(
-                    { auto_copy_markdown: !settings.auto_copy_markdown },
-                    !settings.auto_copy_markdown
-                      ? "已开启：转发后默认自动复制 Markdown 到剪贴板"
-                      : "已关闭：转发后不自动覆盖剪贴板"
-                  )
-                }
+                className="btn btn-icon"
+                onClick={() => {
+                  void refreshCliAndSkillStatus();
+                  setSettingsOpen(true);
+                }}
+                title="设置 (⌘,)"
+                aria-label="设置"
               >
-                {settings.auto_copy_markdown ? "✓ 自动复制 MD" : "自动复制已关"}
+                <Settings size={14} />
               </button>
-            )}
-            <button
-              className="btn btn-primary"
-              onClick={() => void handleCopy()}
-              disabled={!activeBatch}
-              title="快捷键 ⌘C / Ctrl+C"
-            >
-              {copiedFlag ? <Check size={14} /> : <Copy size={14} />}
-              {copiedFlag ? "已复制" : "复制给 AI"}
-            </button>
-            <button
-              className="btn btn-icon"
-              onClick={() => {
-                void refreshCliStatus();
-                setSettingsOpen(true);
-              }}
-              title="设置"
-              aria-label="设置"
-            >
-              <Settings size={14} />
-            </button>
-            <button
-              className="btn btn-icon"
-              onClick={() => setFeedbackOpen(true)}
-              title="问题反馈"
-              aria-label="问题反馈"
-            >
-              <HelpCircle size={14} />
-            </button>
-          </div>
-        </div>
-
-        {updateInfo?.has_update && !updateBannerDismissed && (
-          <div className="update-banner">
-            <div style={{ display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
-              <ArrowUpCircle size={15} />
-              <strong>发现新版本 v{updateInfo.latest_version}</strong>
-              <span>
-                （当前 v{updateInfo.current_version}）
-                {updateInfo.notes ? ` · ${updateInfo.notes}` : ""}
-              </span>
+              <button
+                className="btn btn-icon"
+                onClick={() => setFeedbackOpen(true)}
+                title="问题反馈"
+                aria-label="问题反馈"
+              >
+                <HelpCircle size={14} />
+              </button>
             </div>
-            <div style={{ display: "flex", alignItems: "center", gap: 6 }}>
-              <button
-                className="btn btn-primary btn-sm"
-                onClick={() => void handleOpenExternal(updateInfo.download_url)}
-              >
-                立即下载更新
-              </button>
-              <button
-                className="btn btn-sm"
-                onClick={() => void handleOpenExternal(updateInfo.release_url)}
-              >
-                更新日志
-              </button>
+          </div>
+
+          {updateInfo?.has_update && !updateBannerDismissed && (
+            <div className="update-banner">
+              <div style={{ display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
+                <ArrowUpCircle size={15} />
+                <strong>发现新版本 v{updateInfo.latest_version}</strong>
+                <span>
+                  （当前 v{updateInfo.current_version}）
+                  {updateInfo.notes ? ` · ${updateInfo.notes}` : ""}
+                </span>
+              </div>
+              <div style={{ display: "flex", alignItems: "center", gap: 6 }}>
+                <button
+                  className="btn btn-primary btn-sm"
+                  onClick={() => void handleOpenExternal(updateInfo.download_url)}
+                >
+                  立即下载更新
+                </button>
+                <button
+                  className="btn btn-sm"
+                  onClick={() => void handleOpenExternal(updateInfo.release_url)}
+                >
+                  更新日志
+                </button>
+                <button
+                  className="btn btn-icon btn-sm"
+                  onClick={() => setUpdateBannerDismissed(true)}
+                  title="稍后提醒"
+                >
+                  <X size={13} />
+                </button>
+              </div>
+            </div>
+          )}
+
+          {inboxErrors.map((err, idx) => (
+            <div key={`${err.file_name}-${idx}`} className="error-banner">
+              <div style={{ display: "flex", alignItems: "center", gap: 8, minWidth: 0 }}>
+                <AlertTriangle size={14} style={{ flexShrink: 0 }} />
+                <span style={{ overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
+                  导入失败（已隔离到 inbox/failed）：<strong>{err.file_name}</strong> — {err.error}
+                </span>
+              </div>
               <button
                 className="btn btn-icon btn-sm"
-                onClick={() => setUpdateBannerDismissed(true)}
-                title="稍后提醒"
+                onClick={() =>
+                  setInboxErrors((prev) => prev.filter((_, i) => i !== idx))
+                }
+                title="关闭提示"
               >
                 <X size={13} />
               </button>
             </div>
-          </div>
-        )}
+          ))}
 
-        {inboxErrors.map((err, idx) => (
-          <div key={`${err.file_name}-${idx}`} className="error-banner">
-            <div style={{ display: "flex", alignItems: "center", gap: 8, minWidth: 0 }}>
-              <AlertTriangle size={14} style={{ flexShrink: 0 }} />
-              <span style={{ overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
-                导入失败（已隔离到 inbox/failed）：<strong>{err.file_name}</strong> — {err.error}
+          {mergeCandidate && (
+            <div className="merge-suggestion-bar">
+              <span>
+                检测到 <strong>{formatRelativeSeconds(mergeCandidate.diffSec)}</strong>{" "}
+                有一批微信记录，按时间正序合并为同一上下文（自动去重重叠消息）？
               </span>
+              <div style={{ display: "flex", gap: 6, flexShrink: 0 }}>
+                <button
+                  type="button"
+                  className="btn btn-sm btn-primary"
+                  onClick={() =>
+                    void handleMergePair(mergeCandidate.newest, mergeCandidate.previous)
+                  }
+                >
+                  <Layers size={12} />
+                  正序合并
+                </button>
+                <button
+                  type="button"
+                  className="btn btn-sm"
+                  onClick={() => setDismissedMergePair(mergeCandidate.pairKey)}
+                >
+                  忽略
+                </button>
+              </div>
             </div>
-            <button
-              className="btn btn-icon btn-sm"
-              onClick={() =>
-                setInboxErrors((prev) => prev.filter((_, i) => i !== idx))
-              }
-              title="关闭提示"
-            >
-              <X size={13} />
-            </button>
-          </div>
-        ))}
+          )}
 
-        <div className="status-banner">
-          <span>{statusMsg}</span>
-          <span>
-            约 {tokens} tokens · CLI: <code>wechat-relay latest</code>
-          </span>
-        </div>
+          {activeBatch ? (
+            <>
+              <div className="workspace">
+                {/* Left pane: messages + quick filters + controllable attachments */}
+                <section className="pane">
+                  <div className="pane-header">
+                    <span>
+                      <FileText size={12} style={{ verticalAlign: "-2px", marginRight: 6 }} />
+                      消息筛选（划选正文可一键脱敏）
+                    </span>
+                    <span className="nums">
+                      {activeBatch.messages.filter((m) => m.selected).length}/
+                      {activeBatch.messages.length} 条
+                    </span>
+                  </div>
 
-        {activeBatch ? (
-          <>
-            <div className="workspace">
-              <section className="pane">
-                <div className="pane-header">
-                  <span>
-                    <FileText size={12} style={{ verticalAlign: "-2px", marginRight: 6 }} />
-                    消息筛选（勾选保留发给 AI）
-                  </span>
-                  <span>
-                    {activeBatch.messages.filter((m) => m.selected).length}/
-                    {activeBatch.messages.length} 条
-                  </span>
-                </div>
-                <div className="pane-body">
-                  {activeBatch.messages.map((msg) => (
-                    <div
-                      key={msg.id}
-                      className={`msg-card ${msg.selected ? "" : "unchecked"}`}
-                    >
-                      <input
-                        type="checkbox"
-                        checked={msg.selected}
-                        onChange={(e) =>
-                          void handleToggleMessage(msg.id, e.target.checked)
-                        }
-                      />
-                      <div style={{ flex: 1, minWidth: 0 }}>
-                        {(msg.speaker || msg.timestamp) && (
-                          <div className="msg-head">
-                            <span>{msg.speaker ?? "消息"}</span>
-                            {msg.timestamp && (
-                              <span className="msg-time">{msg.timestamp}</span>
-                            )}
-                            {msg.is_noise && (
-                              <span className="badge badge-amber">已折叠噪音</span>
-                            )}
-                          </div>
-                        )}
-                        <div className="msg-content">{msg.content}</div>
-                      </div>
-                    </div>
-                  ))}
-                </div>
-              </section>
-
-              <section className="pane">
-                <div className="pane-header">
-                  <span>AI 上下文预览（实时同步至剪贴板与 CLI）</span>
-                  <span className="badge badge-green">
-                    {activeBatch.redacted
-                      ? `已启用 ${activeRedactionCount}/${activeBatch.redaction_map.length} 项脱敏`
-                      : "原文"}
-                  </span>
-                </div>
-
-                {(activeBatch.redacted || activeBatch.redaction_map.length > 0) && (
-                  <div className="redaction-bar">
-                    <button
-                      type="button"
-                      className="redaction-bar-toggle"
-                      onClick={() => setRedactionExpanded((v) => !v)}
-                    >
-                      <span style={{ display: "inline-flex", alignItems: "center", gap: 6 }}>
-                        {redactionExpanded ? (
-                          <ChevronDown size={13} />
-                        ) : (
-                          <ChevronRight size={13} />
-                        )}
-                        <span>
-                          脱敏映射明细（已启用 {activeRedactionCount} / 共{" "}
-                          {activeBatch.redaction_map.length} 项）
-                        </span>
-                      </span>
-                      <span style={{ color: "var(--muted)", fontSize: 11 }}>
-                        {redactionExpanded ? "收起" : "展开查看 / 排除项"}
-                      </span>
-                    </button>
-
-                    {redactionExpanded && (
-                      <div className="redaction-bar-body">
-                        {activeBatch.redaction_map.length > 0 ? (
-                          <div className="redaction-list">
-                            {activeBatch.redaction_map.map((entry) => (
-                              <label
-                                key={entry.placeholder}
-                                className={`redaction-chip ${entry.excluded ? "excluded" : ""}`}
-                                title={
-                                  entry.excluded
-                                    ? "已排除（勾选以恢复脱敏）"
-                                    : "取消勾选以排除此项"
+                  {(speakers.length > 1 || noiseCount > 0 || visibleMessages.length > 0) && (
+                    <div className="filter-strip">
+                      <div className="filter-chip-row">
+                        {speakers.length > 1 && (
+                          <>
+                            <button
+                              type="button"
+                              className={`filter-chip ${speakerFilter === "all" ? "active" : ""}`}
+                              onClick={() => setSpeakerFilter("all")}
+                            >
+                              全部
+                            </button>
+                            {speakers.slice(0, 6).map((sp) => (
+                              <button
+                                key={sp}
+                                type="button"
+                                className={`filter-chip ${speakerFilter === sp ? "active" : ""}`}
+                                onClick={() =>
+                                  setSpeakerFilter((cur) => (cur === sp ? "all" : sp))
                                 }
                               >
-                                <input
-                                  type="checkbox"
-                                  checked={!entry.excluded}
-                                  onChange={(e) =>
-                                    void handleToggleRedactionEntry(
-                                      entry.placeholder,
-                                      !e.target.checked
-                                    )
-                                  }
-                                />
-                                <span>{entry.original}</span>
-                                <span className="redaction-arrow">→</span>
-                                <span className="redaction-placeholder">
-                                  {entry.placeholder}
-                                </span>
-                                {entry.hit_count > 0 && (
-                                  <span className="redaction-hits">
-                                    ×{entry.hit_count}
-                                  </span>
-                                )}
-                              </label>
+                                {sp}
+                              </button>
                             ))}
-                          </div>
-                        ) : (
-                          <div className="settings-desc">
-                            当前批次暂未命中内置敏感词，可在下方添加自定义敏感词。
-                          </div>
+                          </>
                         )}
-
-                        <div className="redaction-add-row">
-                          <input
-                            type="text"
-                            className="field-input"
-                            style={{ height: 28, fontSize: 12 }}
-                            placeholder="快速添加自定义敏感词（如项目代号、客户简称）…"
-                            value={quickTermInput}
-                            onChange={(e) => setQuickTermInput(e.target.value)}
-                            onKeyDown={(e) => {
-                              if (e.key === "Enter") {
-                                e.preventDefault();
-                                void handleQuickAddRedactTerm();
-                              }
-                            }}
-                          />
+                      </div>
+                      <div style={{ display: "flex", gap: 5 }}>
+                        {visibleMessages.length > 1 && (
                           <button
                             type="button"
                             className="btn btn-sm"
-                            disabled={!quickTermInput.trim()}
-                            onClick={() => void handleQuickAddRedactTerm()}
+                            onClick={() => void handleBulkToggleVisible()}
                           >
-                            <Plus size={12} />
-                            添加敏感词
+                            {visibleMessages.every((m) => m.selected) ? "取消全选" : "全选"}
+                          </button>
+                        )}
+                        {noiseCount > 0 && (
+                          <button
+                            type="button"
+                            className="btn btn-sm"
+                            onClick={() => setShowNoise((v) => !v)}
+                          >
+                            {showNoise
+                              ? `隐藏噪音 (${noiseCount})`
+                              : `折叠噪音 (${noiseCount})`}
+                          </button>
+                        )}
+                      </div>
+                    </div>
+                  )}
+
+                  <div className="pane-body" onMouseUp={handleMessageMouseUp}>
+                    {visibleMessages.map((msg) => (
+                      <div
+                        key={msg.id}
+                        className={`msg-card ${msg.selected ? "" : "unchecked"} ${
+                          msg.is_noise ? "noise-card" : ""
+                        }`}
+                      >
+                        <input
+                          type="checkbox"
+                          checked={msg.selected}
+                          onChange={(e) =>
+                            void handleToggleMessage(msg.id, e.target.checked)
+                          }
+                        />
+                        <div style={{ flex: 1, minWidth: 0 }}>
+                          {(msg.speaker || msg.timestamp) && (
+                            <div className="msg-head">
+                              <span>{msg.speaker ?? "消息"}</span>
+                              {msg.timestamp && (
+                                <span className="msg-time">{msg.timestamp}</span>
+                              )}
+                              {msg.is_noise && (
+                                <span className="badge badge-amber">已折叠噪音</span>
+                              )}
+                            </div>
+                          )}
+                          <div className="msg-content">{msg.content}</div>
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+
+                  {/* Controllable Attachments Tray */}
+                  {activeBatch.attachments.length > 0 && (
+                    <div className="attach-tray">
+                      <div className="attach-head">
+                        <span>附件控制（取消勾选即排除出 AI 上下文）</span>
+                        <span className="nums">
+                          {activeBatch.attachments.filter((a) => a.selected).length}/
+                          {activeBatch.attachments.length} 已选
+                        </span>
+                      </div>
+                      <div className="attach-list">
+                        {activeBatch.attachments.map((att) => (
+                          <div
+                            key={att.id}
+                            className={`attach-row ${att.selected ? "" : "excluded"}`}
+                          >
+                            <label className="attach-left">
+                              <input
+                                type="checkbox"
+                                checked={att.selected}
+                                onChange={(e) =>
+                                  void handleToggleAttachment(att.id, e.target.checked)
+                                }
+                              />
+                              <span className="attach-kind-pill">
+                                {att.kind === "image"
+                                  ? "图"
+                                  : att.kind === "video"
+                                    ? "视频"
+                                    : att.kind === "audio"
+                                      ? "语音"
+                                      : "文件"}
+                              </span>
+                              <span className="attach-name" title={att.file_name}>
+                                {att.file_name}
+                              </span>
+                            </label>
+                            <div style={{ display: "flex", alignItems: "center", gap: 5, flexShrink: 0 }}>
+                              {att.kind === "image" && att.selected && (
+                                <span
+                                  className={`badge ${att.ocr_text ? "badge-green" : ""}`}
+                                >
+                                  {att.ocr_text ? "OCR 已识别" : "待 OCR"}
+                                </span>
+                              )}
+                              <button
+                                type="button"
+                                className="btn btn-sm"
+                                onClick={() => void handleRevealAttachment(att.path)}
+                                title="在访达/资源管理器中定位"
+                              >
+                                <FolderOpen size={11} />
+                                定位
+                              </button>
+                            </div>
+                          </div>
+                        ))}
+                      </div>
+                    </div>
+                  )}
+                </section>
+
+                {/* Right pane: white-box redaction chips + highlighted preview + restore dock */}
+                <section className="pane">
+                  <div className="pane-header">
+                    <span>AI 上下文预览（实时同步至剪贴板与 CLI）</span>
+                    <span
+                      className={`badge ${activeBatch.redacted ? "badge-amber" : ""}`}
+                    >
+                      {activeBatch.redacted
+                        ? `已脱敏 ${activeRedactionCount}/${activeBatch.redaction_map.length} 项`
+                        : "原文模式"}
+                    </span>
+                  </div>
+
+                  {(activeBatch.redacted || activeBatch.redaction_map.length > 0) && (
+                    <div className="redaction-bar">
+                      <button
+                        type="button"
+                        className="redaction-bar-toggle"
+                        onClick={() => setRedactionExpanded((v) => !v)}
+                      >
+                        <span style={{ display: "inline-flex", alignItems: "center", gap: 6 }}>
+                          {redactionExpanded ? (
+                            <ChevronDown size={13} />
+                          ) : (
+                            <ChevronRight size={13} />
+                          )}
+                          <span>
+                            脱敏映射明细（已启用 {activeRedactionCount} / 共{" "}
+                            {activeBatch.redaction_map.length} 项）
+                          </span>
+                        </span>
+                        <span style={{ color: "var(--muted)", fontSize: 11 }}>
+                          {redactionExpanded ? "收起" : "展开查看 / 排除项"}
+                        </span>
+                      </button>
+
+                      {redactionExpanded && (
+                        <div className="redaction-bar-body">
+                          {activeBatch.redaction_map.length > 0 ? (
+                            <div className="redaction-list">
+                              {activeBatch.redaction_map.map((entry) => (
+                                <label
+                                  key={entry.placeholder}
+                                  className={`redaction-chip ${entry.excluded ? "excluded" : ""}`}
+                                  title={
+                                    entry.excluded
+                                      ? "已排除（勾选以恢复脱敏）"
+                                      : "取消勾选以排除此项"
+                                  }
+                                >
+                                  <input
+                                    type="checkbox"
+                                    checked={!entry.excluded}
+                                    onChange={(e) =>
+                                      void handleToggleRedactionEntry(
+                                        entry.placeholder,
+                                        !e.target.checked
+                                      )
+                                    }
+                                  />
+                                  <span>{entry.original}</span>
+                                  <span className="redaction-arrow">→</span>
+                                  <span className="redaction-placeholder">
+                                    {entry.placeholder}
+                                  </span>
+                                  {entry.hit_count > 0 && (
+                                    <span className="redaction-hits">
+                                      ×{entry.hit_count}
+                                    </span>
+                                  )}
+                                </label>
+                              ))}
+                            </div>
+                          ) : (
+                            <div className="settings-desc">
+                              当前批次暂未命中内置敏感词，可在下方添加自定义敏感词。
+                            </div>
+                          )}
+
+                          <div className="redaction-add-row">
+                            <input
+                              type="text"
+                              className="field-input"
+                              style={{ height: 28, fontSize: 12 }}
+                              placeholder="添加自定义敏感词（如项目代号、客户简称）…"
+                              value={quickTermInput}
+                              onChange={(e) => setQuickTermInput(e.target.value)}
+                              onKeyDown={(e) => {
+                                if (e.key === "Enter") {
+                                  e.preventDefault();
+                                  void handleQuickAddTermValue(quickTermInput);
+                                }
+                              }}
+                            />
+                            <button
+                              type="button"
+                              className="btn btn-sm"
+                              disabled={!quickTermInput.trim()}
+                              onClick={() => void handleQuickAddTermValue(quickTermInput)}
+                            >
+                              <Plus size={12} />
+                              添加敏感词
+                            </button>
+                          </div>
+                        </div>
+                      )}
+                    </div>
+                  )}
+
+                  <div className="pane-body">
+                    <div className="preview-rendered">
+                      {renderHighlightedPreview(
+                        rendered,
+                        activeBatch.redacted,
+                        activeBatch.redaction_map
+                      )}
+                    </div>
+                  </div>
+
+                  {/* One-click clipboard restore + optional manual box */}
+                  {(activeBatch.redacted || activeBatch.redaction_map.length > 0) && (
+                    <div className="restore-panel">
+                      <div className="restore-header">
+                        <span>AI 回复本机还原（不向模型回吐明文）</span>
+                        <div style={{ display: "flex", gap: 6 }}>
+                          <button
+                            type="button"
+                            className="btn btn-sm btn-primary"
+                            onClick={() => void handleRestoreClipboard()}
+                            title="读取剪贴板中的 AI 回复，本机还原后直接写回剪贴板 (⌘⇧V)"
+                          >
+                            {restoreCopiedFlag ? (
+                              <Check size={12} style={{ color: "var(--ok)" }} />
+                            ) : (
+                              <RotateCcw size={12} />
+                            )}
+                            {restoreCopiedFlag ? "剪贴板已还原" : "一键还原剪贴板 (⌘⇧V)"}
+                          </button>
+                          <button
+                            type="button"
+                            className="btn btn-sm"
+                            onClick={() => setManualRestoreOpen((v) => !v)}
+                          >
+                            {manualRestoreOpen ? "收起手动框" : "手动粘贴"}
                           </button>
                         </div>
                       </div>
-                    )}
-                  </div>
-                )}
 
-                <div className="pane-body">
-                  <textarea className="preview-box" readOnly value={rendered} />
-                </div>
-              </section>
-            </div>
+                      {clipRestoreBanner && clipRestoreBanner.replaced_count > 0 && (
+                        <div className="restore-result-box">
+                          <div style={{ display: "flex", justifyContent: "space-between", gap: 8 }}>
+                            <strong>
+                              已还原 {clipRestoreBanner.replaced_count} 处并写回剪贴板
+                              {clipRestoreBanner.remaining_placeholders.length > 0
+                                ? `（未识别：${clipRestoreBanner.remaining_placeholders.join("、")}）`
+                                : "（0 处遗漏）"}
+                            </strong>
+                            <button
+                              type="button"
+                              className="link-btn"
+                              onClick={() => setClipRestoreBanner(null)}
+                            >
+                              关闭
+                            </button>
+                          </div>
+                        </div>
+                      )}
 
-            {activeBatch.redaction_map.length > 0 && (
-              <div className="restore-panel">
-                <div className="restore-header">
-                  <span>
-                    AI 回复还原（支持 <code>[人物A]</code> 与全角 <code>【人物A】</code> 占位符）
-                  </span>
-                  {restoreRemaining.length > 0 && (
-                    <span className="restore-warning">
-                      仍有未还原占位符：{restoreRemaining.join("、")}
-                    </span>
+                      {manualRestoreOpen && (
+                        <>
+                          {restoreRemaining.length > 0 && (
+                            <div className="restore-warning" style={{ marginTop: 6 }}>
+                              仍有未还原占位符：{restoreRemaining.join("、")}
+                            </div>
+                          )}
+                          <div className="restore-grid">
+                            <textarea
+                              className="restore-input"
+                              placeholder="粘贴 AI 生成的含 [人物A] / 【金额1】 回复…"
+                              value={restoreInput}
+                              onChange={(e) => setRestoreInput(e.target.value)}
+                            />
+                            <button
+                              className="btn btn-primary btn-sm"
+                              disabled={!restoreInput.trim()}
+                              onClick={() => void handleRestoreManual()}
+                            >
+                              <RotateCcw size={12} />
+                              还原并复制
+                            </button>
+                            <textarea
+                              className="restore-input"
+                              readOnly
+                              placeholder="还原结果将显示于此并写入剪贴板"
+                              value={restoreOutput}
+                            />
+                          </div>
+                        </>
+                      )}
+                    </div>
                   )}
-                </div>
-                <div className="restore-grid">
-                  <textarea
-                    className="restore-input"
-                    placeholder="粘贴 AI 生成的含脱敏占位符的回复…"
-                    value={restoreInput}
-                    onChange={(e) => setRestoreInput(e.target.value)}
-                  />
-                  <button
-                    className="btn btn-primary"
-                    disabled={!restoreInput.trim()}
-                    onClick={() => void handleRestoreAndCopy()}
-                  >
-                    {restoreCopiedFlag ? <Check size={13} /> : <RotateCcw size={13} />}
-                    {restoreCopiedFlag ? "已还原并复制" : "还原并复制"}
-                  </button>
-                  <textarea
-                    className="restore-input"
-                    readOnly
-                    placeholder="还原后的真实内容会显示在这里，并已自动写入剪贴板"
-                    value={restoreOutput}
-                  />
-                </div>
+                </section>
               </div>
-            )}
-          </>
-        ) : (
-          <div className="empty-state">
-            <div className="empty-state-title">
-              从微信多选转发 → 选择「WeChatRelay」，或拖入文件至此窗口
+            </>
+          ) : (
+            <div className="empty-state">
+              <div className="empty-state-title">
+                从微信多选转发 → 选择「WeChatRelay」，或拖入文件至此窗口
+              </div>
+              <div>
+                自动整理聊天记录并写入剪贴板，同时通过 <code>wechat-relay latest</code>{" "}
+                供你的 AI Agent 直接读取。
+              </div>
             </div>
-            <div>
-              自动解压聊天记录、以标准 Markdown 写入剪贴板，同时通过{" "}
-              <code>wechat-relay latest</code> 供你的 AI Agent 直接调用。
-            </div>
-          </div>
-        )}
-      </main>
+          )}
+        </main>
+      </div>
+
+      {/* Native 24px Status Bar */}
+      <footer className="statusbar">
+        <span className="statusbar-left">{statusMsg}</span>
+        <div className="statusbar-right">
+          <span>约 {tokens} tokens</span>
+          <span>
+            CLI: <code>wechat-relay latest</code>
+          </span>
+          <span>⌘C 复制 · ⌘⇧R 脱敏 · ⌘⇧V 还原 · ⌘, 设置</span>
+        </div>
+      </footer>
+
+      {/* Floating selection quick-redact button */}
+      {selectionPopover && (
+        <button
+          type="button"
+          className="selection-popover"
+          style={{ left: selectionPopover.x, top: selectionPopover.y }}
+          onMouseDown={(e) => {
+            e.preventDefault();
+            void handleQuickAddTermValue(selectionPopover.text);
+          }}
+        >
+          <Shield size={12} />
+          加入脱敏「{selectionPopover.text.slice(0, 14)}
+          {selectionPopover.text.length > 14 ? "…" : ""}」
+        </button>
+      )}
 
       {/* Drag & drop overlay */}
       {isDragOver && (
@@ -1065,15 +1679,18 @@ export default function App() {
           <button
             type="button"
             className="context-menu-item"
-            disabled={contextMenu.index <= 0}
+            disabled={batches.length < 2}
             onClick={() => {
-              const target = contextMenu;
+              const { batch, index } = contextMenu;
               setContextMenu(null);
-              void handleMergeIntoPrevious(target.batch, target.index);
+              const peer = index > 0 ? batches[index - 1] : batches[index + 1];
+              if (peer) {
+                void handleMergePair(batch, peer);
+              }
             }}
           >
             <Layers size={13} />
-            合并到上一批
+            {contextMenu.index === 0 ? "合并下一批（按时间正序）" : "合并到上一批（按时间正序）"}
           </button>
           <button
             type="button"
@@ -1102,7 +1719,7 @@ export default function App() {
         </div>
       )}
 
-      {/* Minimal Settings Drawer (6 core items) */}
+      {/* Settings Drawer */}
       {settingsOpen && settings && (
         <div
           className="drawer-backdrop"
@@ -1124,13 +1741,61 @@ export default function App() {
             </div>
 
             <div className="settings-body">
-              {/* 1. auto_redact_on_import */}
+              {/* 1. auto_copy_markdown (moved here from topbar) */}
+              <div className="settings-item">
+                <label className="settings-row">
+                  <div>
+                    <div className="settings-label">转发后自动复制 Markdown</div>
+                    <div className="settings-desc">
+                      微信转发或调整筛选后，自动将最新上下文写入系统剪贴板。
+                    </div>
+                  </div>
+                  <input
+                    type="checkbox"
+                    checked={settings.auto_copy_markdown}
+                    onChange={(e) =>
+                      void updateSettings(
+                        { auto_copy_markdown: e.target.checked },
+                        e.target.checked
+                          ? "已开启：转发后自动复制 Markdown"
+                          : "已关闭：转发后不自动覆盖剪贴板"
+                      )
+                    }
+                  />
+                </label>
+              </div>
+
+              {/* 2. close_to_tray */}
+              <div className="settings-item">
+                <label className="settings-row">
+                  <div>
+                    <div className="settings-label">关闭窗口时隐藏到菜单栏常驻</div>
+                    <div className="settings-desc">
+                      保留轻量后台监听微信转发，开启自动脱敏也能秒级静默复制；关闭则点红叉直接退出。
+                    </div>
+                  </div>
+                  <input
+                    type="checkbox"
+                    checked={settings.close_to_tray}
+                    onChange={(e) =>
+                      void updateSettings(
+                        { close_to_tray: e.target.checked },
+                        e.target.checked
+                          ? "已开启：关闭窗口时隐藏到菜单栏"
+                          : "已关闭：关闭窗口即退出程序"
+                      )
+                    }
+                  />
+                </label>
+              </div>
+
+              {/* 3. auto_redact_on_import */}
               <div className="settings-item">
                 <label className="settings-row">
                   <div>
                     <div className="settings-label">导入时默认自动脱敏</div>
                     <div className="settings-desc">
-                      开启后，微信转发与导入自动替换人名、手机号、金额、机构等敏感词，且 ShareExtension 不会泄露原文到剪贴板。
+                      自动替换人名、手机号、邮箱、金额与机构；脱敏编号稳定锁定不漂移。
                     </div>
                   </div>
                   <input
@@ -1148,13 +1813,13 @@ export default function App() {
                 </label>
               </div>
 
-              {/* 2. popup_on_import */}
+              {/* 4. popup_on_import */}
               <div className="settings-item">
                 <label className="settings-row">
                   <div>
                     <div className="settings-label">导入时自动弹出工作台</div>
                     <div className="settings-desc">
-                      从微信转发新批次后自动唤起主窗口，便于核对脱敏结果或筛选消息。
+                      微信转发新批次后自动唤起主窗口，便于核对脱敏结果或筛选消息。
                     </div>
                   </div>
                   <input
@@ -1167,13 +1832,13 @@ export default function App() {
                 </label>
               </div>
 
-              {/* 3. auto_ocr_images */}
+              {/* 5. auto_ocr_images (non-blocking async) */}
               <div className="settings-item">
                 <label className="settings-row">
                   <div>
-                    <div className="settings-label">导入时自动离线 OCR</div>
+                    <div className="settings-label">导入时后台自动离线 OCR</div>
                     <div className="settings-desc">
-                      自动使用本机系统引擎识别图片附件中的文字，全程零联网。
+                      先在百毫秒内完成文字复制，再于后台异步离线识别图片并增量更新，随时可取消。
                     </div>
                   </div>
                   <input
@@ -1186,14 +1851,12 @@ export default function App() {
                 </label>
               </div>
 
-              {/* 4. History retention & clear all */}
+              {/* 6. History retention */}
               <div className="settings-item">
                 <div className="settings-row">
                   <div>
                     <div className="settings-label">历史自动清理</div>
-                    <div className="settings-desc">
-                      按天数自动清理过期的本地聊天批次。
-                    </div>
+                    <div className="settings-desc">按天数自动清理过期的本地聊天批次。</div>
                   </div>
                   <select
                     className="btn select-native btn-sm"
@@ -1222,11 +1885,11 @@ export default function App() {
                 </div>
               </div>
 
-              {/* 5. custom_redact_terms */}
+              {/* 7. custom_redact_terms */}
               <div className="settings-item">
                 <div className="settings-label">自定义敏感词</div>
                 <div className="settings-desc">
-                  总是优先脱敏以下词条（如项目代号、客户简称、内部系统名）。
+                  优先脱敏以下词条（也可在左栏正文中划词一键添加）。
                 </div>
                 <div className="redaction-add-row">
                   <input
@@ -1273,9 +1936,69 @@ export default function App() {
                 )}
               </div>
 
-              {/* 6. Agent Skill & CLI PATH */}
+              {/* 8. Transparent Agent Skill & CLI */}
               <div className="settings-item">
-                <div className="settings-label">Agent Skill 与 CLI</div>
+                <label className="settings-row">
+                  <div>
+                    <div className="settings-label">启动时自动同步 Agent Skill</div>
+                    <div className="settings-desc">
+                      仅更新官方引导模板；若检测到你手动修改过 Skill 内容将跳过覆盖。
+                    </div>
+                  </div>
+                  <input
+                    type="checkbox"
+                    checked={settings.auto_install_skill}
+                    onChange={(e) =>
+                      void updateSettings({ auto_install_skill: e.target.checked })
+                    }
+                  />
+                </label>
+
+                <div className="cli-status-box">
+                  {skillStatus &&
+                    skillStatus.files.map((f) => (
+                      <div key={f.path} className="skill-file-row">
+                        <span className="skill-file-path" title={f.path}>
+                          {f.path.replace(/^\/Users\/[^/]+/, "~")}
+                        </span>
+                        <span
+                          className={`badge ${
+                            f.user_modified
+                              ? "badge-amber"
+                              : f.installed
+                                ? "badge-green"
+                                : ""
+                          }`}
+                        >
+                          {f.user_modified
+                            ? "手改已保护"
+                            : f.installed
+                              ? `v${f.version ?? skillStatus.current_version}`
+                              : "未安装"}
+                        </span>
+                      </div>
+                    ))}
+
+                  <div style={{ display: "flex", gap: 6, flexWrap: "wrap" }}>
+                    <button
+                      type="button"
+                      className="btn btn-sm"
+                      onClick={() => void handleInstallSkill(false)}
+                    >
+                      <Sparkles size={12} />
+                      立即同步 Skill
+                    </button>
+                    <button
+                      type="button"
+                      className="btn btn-sm btn-danger"
+                      onClick={() => void handleUninstallSkill()}
+                    >
+                      <Trash2 size={12} />
+                      移除官方 Skill
+                    </button>
+                  </div>
+                </div>
+
                 <div className="cli-status-box">
                   <div className="settings-row">
                     <span style={{ display: "inline-flex", alignItems: "center", gap: 6 }}>
@@ -1322,22 +2045,14 @@ export default function App() {
                       {installingCli
                         ? "安装中…"
                         : cliStatus?.in_path
-                        ? "重新安装 CLI"
-                        : "一键安装 CLI"}
-                    </button>
-                    <button
-                      type="button"
-                      className="btn btn-sm"
-                      onClick={() => void handleInstallSkill()}
-                    >
-                      <Sparkles size={12} />
-                      安装/更新 Skill
+                          ? "重新安装 CLI"
+                          : "一键安装 CLI"}
                     </button>
                   </div>
                 </div>
               </div>
 
-              {/* 7. Software update */}
+              {/* 9. Software update */}
               <div className="settings-item">
                 <div className="settings-row">
                   <div>
@@ -1481,7 +2196,6 @@ export default function App() {
         </div>
       )}
 
-      {/* FeedbackModal: default empty screenshots (no auto-capture) */}
       <FeedbackModal
         open={feedbackOpen}
         siteId="relay"

@@ -7,6 +7,7 @@ export interface AttachmentItem {
   path: string;
   kind: AttachmentKind;
   ocr_text: string | null;
+  selected: boolean;
 }
 
 export interface ChatMessage {
@@ -32,6 +33,32 @@ export interface RestoreResult {
   remaining_placeholders: string[];
 }
 
+export interface ClipboardRestoreResult {
+  batch_id: string;
+  batch_title: string;
+  restored_text: string;
+  replaced_count: number;
+  remaining_placeholders: string[];
+}
+
+export interface MergeOutcome {
+  outcome: ImportOutcome;
+  deduplicated_count: number;
+  reordered: boolean;
+}
+
+export interface OcrProgressPayload {
+  batch_id: string;
+  done: number;
+  total: number;
+  current_file: string;
+}
+
+export interface OcrErrorPayload {
+  batch_id: string;
+  error: string;
+}
+
 export interface InboxImportError {
   file_name: string;
   failed_path: string;
@@ -47,6 +74,29 @@ export interface CliInstallStatus {
   path_hint: string | null;
 }
 
+export interface SkillFileStatus {
+  path: string;
+  installed: boolean;
+  version: string | null;
+  user_modified: boolean;
+}
+
+export interface SkillStatusReport {
+  current_version: string;
+  files: SkillFileStatus[];
+}
+
+export interface SkillInstallReport {
+  installed_paths: string[];
+  skipped_user_modified: string[];
+  version: string;
+}
+
+export interface SkillUninstallReport {
+  removed_paths: string[];
+  preserved_user_modified: string[];
+}
+
 export interface ChatBatch {
   id: string;
   title: string;
@@ -58,7 +108,6 @@ export interface ChatBatch {
   redacted: boolean;
   redaction_map: RedactionEntry[];
   include_ocr: boolean;
-  prompt_prefix: string | null;
 }
 
 export interface BatchSummary {
@@ -68,6 +117,7 @@ export interface BatchSummary {
   message_count: number;
   selected_count: number;
   attachment_count: number;
+  selected_attachment_count: number;
   redacted: boolean;
   char_count: number;
   estimated_tokens: number;
@@ -92,6 +142,7 @@ export interface AppSettings {
   auto_install_skill: boolean;
   auto_check_updates: boolean;
   history_retention_days: number;
+  close_to_tray: boolean;
 }
 
 export interface UpdateCheckResult {
@@ -102,9 +153,4 @@ export interface UpdateCheckResult {
   notes: string | null;
   download_url: string;
   release_url: string;
-}
-
-export interface SkillInstallReport {
-  installed_paths: string[];
-  version: string;
 }

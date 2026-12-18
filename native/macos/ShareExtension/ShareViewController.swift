@@ -218,16 +218,16 @@ final class ShareViewController: NSViewController {
         iconView.contentTintColor = .systemGreen
         if mainRunning {
             titleLabel.stringValue = autoRedact
-                ? "已送入工作台处理（自动脱敏）"
-                : "正在由 WeChatRelay 整理…"
+                ? "已送入后台自动脱敏并复制"
+                : "已送入后台整理并复制"
             detailLabel.stringValue = autoRedact
-                ? "主程序正在本地整理并自动脱敏，完成后将更新剪贴板与 CLI。"
-                : "主程序正在本地整理聊天记录，完成后将更新剪贴板与 CLI。"
+                ? "WeChatRelay 正在本地脱敏并写入剪贴板，可直接 ⌘V 粘贴给 AI。"
+                : "WeChatRelay 正在本地整理为 Markdown 并写入剪贴板，可直接 ⌘V。"
             workbenchButton.isHidden = false
             closeButton.isHidden = false
         } else {
-            titleLabel.stringValue = "已送入工作台处理（自动脱敏）"
-            detailLabel.stringValue = "已开启导入自动脱敏，为保护隐私未复制原文。请点击「打开工作台（脱敏）」完成处理。"
+            titleLabel.stringValue = "已开启自动脱敏（未复制原文）"
+            detailLabel.stringValue = "WeChatRelay 后台未运行，为保护隐私未复制原文。点「打开工作台（脱敏）」即可自动处理，开启菜单栏常驻可实现秒级静默脱敏。"
             workbenchButton.isHidden = false
             closeButton.isHidden = false
         }
