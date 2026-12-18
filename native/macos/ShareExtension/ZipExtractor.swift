@@ -221,7 +221,8 @@ enum RelayMarkdownFormatter {
             let lines = attachments.map { url -> String in
                 let ext = url.pathExtension.lowercased()
                 let label = imageExts.contains(ext) ? "图片" : videoExts.contains(ext) ? "视频" : audioExts.contains(ext) ? "音频" : "文件"
-                return "- [\(label)] `\(url.path)`"
+                let safePath = collapseHomePrefix(url.path)
+                return "- [\(label)] `\(safePath)`"
             }
             sections.append("---\n\n### 附件（本地路径）\n" + lines.joined(separator: "\n"))
         }
@@ -248,10 +249,37 @@ enum RelayMarkdownFormatter {
         return String(decoding: data, as: UTF8.self)
     }
 
+    private static func collapseHomePrefix(_ rawPath: String) -> String {
+        let home = FileManager.default.homeDirectoryForCurrentUser.path
+        if !home.isEmpty && rawPath.hasPrefix(home) {
+            let rest = String(rawPath.dropFirst(home.count))
+            if rest.isEmpty || rest.hasPrefix("/") {
+                return "~\(rest)"
+            }
+        }
+        if rawPath.hasPrefix("/Users/") {
+            let after = rawPath.dropFirst("/Users/".count)
+            if let slashIdx = after.firstIndex(of: "/") {
+                return "~\(after[slashIdx...])"
+            }
+        }
+        return rawPath
+    }
+
+    private static func isNoiseLine(_ line: String) -> Bool {
+        let t = line.trimmingCharacters(in: .whitespacesAndNewlines)
+        if t.isEmpty { return false }
+        let exact: Set<String> = ["[动画表情]", "[表情]", "[Sticker]", "[Emoji]"]
+        if exact.contains(t) { return true }
+        return t.contains("撤回了一条消息") || t.contains("拍了拍")
+    }
+
     private static func cleanText(_ raw: String) -> String {
         var text = raw
         if text.hasPrefix("\u{FEFF}") { text.removeFirst() }
         text = text.replacingOccurrences(of: "\r\n", with: "\n").replacingOccurrences(of: "\r", with: "\n")
+        let filteredLines = text.components(separatedBy: "\n").filter { !isNoiseLine($0) }
+        text = filteredLines.joined(separator: "\n")
         while text.contains("\n\n\n") {
             text = text.replacingOccurrences(of: "\n\n\n", with: "\n\n")
         }

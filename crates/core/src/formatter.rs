@@ -87,18 +87,12 @@ pub fn render_batch_with_redaction(
     };
 
     let selected_msgs: Vec<_> = batch.messages.iter().filter(|m| m.selected).collect();
+    let selected_atts: Vec<_> = batch.attachments.iter().filter(|a| a.selected).collect();
     let local_time = batch.created_at.with_timezone(&Local).format("%Y-%m-%d %H:%M");
 
     let body = match format {
         OutputFormat::Markdown => {
             let mut sections = Vec::new();
-
-            if let Some(prefix) = &batch.prompt_prefix {
-                let p = prefix.trim();
-                if !p.is_empty() {
-                    sections.push(p.to_string());
-                }
-            }
 
             let status = if use_redaction { "已脱敏" } else { "原文" };
             let header = format!(
@@ -106,7 +100,7 @@ pub fn render_batch_with_redaction(
                 maybe_redact(&batch.title),
                 local_time,
                 selected_msgs.len(),
-                batch.attachments.len(),
+                selected_atts.len(),
                 status
             );
             sections.push(header);
@@ -131,8 +125,7 @@ pub fn render_batch_with_redaction(
             }
 
             if batch.include_ocr {
-                let ocr_blocks: Vec<String> = batch
-                    .attachments
+                let ocr_blocks: Vec<String> = selected_atts
                     .iter()
                     .filter(|a| a.kind == AttachmentKind::Image)
                     .filter_map(|a| {
@@ -150,9 +143,8 @@ pub fn render_batch_with_redaction(
                 }
             }
 
-            if !batch.attachments.is_empty() {
-                let lines: Vec<String> = batch
-                    .attachments
+            if !selected_atts.is_empty() {
+                let lines: Vec<String> = selected_atts
                     .iter()
                     .map(|att| {
                         let display_path =
@@ -167,13 +159,6 @@ pub fn render_batch_with_redaction(
         }
         OutputFormat::Xml => {
             let mut out = String::new();
-            if let Some(prefix) = &batch.prompt_prefix {
-                let p = prefix.trim();
-                if !p.is_empty() {
-                    out.push_str(p);
-                    out.push_str("\n\n");
-                }
-            }
             out.push_str(&format!(
                 "<wechat_context title=\"{}\" created_at=\"{}\" redacted=\"{}\">\n",
                 xml_escape(&maybe_redact(&batch.title)),
@@ -199,10 +184,9 @@ pub fn render_batch_with_redaction(
             out.push_str("  </messages>\n");
 
             if batch.include_ocr {
-                let ocr_items: Vec<_> = batch
-                    .attachments
+                let ocr_items: Vec<_> = selected_atts
                     .iter()
-                    .filter_map(|a| a.ocr_text.as_deref().map(|t| (a, t.trim())))
+                    .filter_map(|a| a.ocr_text.as_deref().map(|t| (*a, t.trim())))
                     .filter(|(_, t)| !t.is_empty())
                     .collect();
                 if !ocr_items.is_empty() {
@@ -218,9 +202,9 @@ pub fn render_batch_with_redaction(
                 }
             }
 
-            if !batch.attachments.is_empty() {
+            if !selected_atts.is_empty() {
                 out.push_str("  <attachments>\n");
-                for att in &batch.attachments {
+                for att in &selected_atts {
                     let display_path =
                         format_attachment_path(&att.path, use_redaction, &batch.redaction_map);
                     out.push_str(&format!(
@@ -250,9 +234,8 @@ pub fn render_batch_with_redaction(
                 parts.push(line);
             }
             let mut text = parts.join("\n\n");
-            if !batch.attachments.is_empty() {
-                let lines: Vec<String> = batch
-                    .attachments
+            if !selected_atts.is_empty() {
+                let lines: Vec<String> = selected_atts
                     .iter()
                     .map(|att| {
                         let display_path =

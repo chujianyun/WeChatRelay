@@ -71,6 +71,30 @@ pub fn should_guard_speaker_in_body(entry: &RedactionEntry) -> bool {
     trimmed.chars().count() < 2 || SPEAKER_STOPWORDS.contains(&trimmed)
 }
 
+fn parse_placeholder_index(placeholder: &str, prefix: &str) -> Option<usize> {
+    let inner = placeholder.strip_prefix('[')?.strip_suffix(']')?;
+    let suffix = inner.strip_prefix(prefix)?;
+    if suffix.is_empty() {
+        return None;
+    }
+    if prefix == "人物" && suffix.len() == 1 {
+        let ch = suffix.chars().next()?;
+        if ch.is_ascii_uppercase() {
+            return Some((ch as u8 - b'A') as usize + 1);
+        }
+    }
+    suffix.parse::<usize>().ok()
+}
+
+fn format_placeholder(prefix: &str, index: usize) -> String {
+    if prefix == "人物" && index >= 1 && index <= 26 {
+        let letter = char::from_u32('A' as u32 + (index - 1) as u32).unwrap_or('X');
+        format!("[人物{letter}]")
+    } else {
+        format!("[{prefix}{index}]")
+    }
+}
+
 pub fn build_redaction_map(
     batch: &ChatBatch,
     redact_speakers: bool,
@@ -82,7 +106,13 @@ pub fn build_redaction_map(
         .filter(|e| e.excluded)
         .map(|e| e.original.clone())
         .collect();
-    build_redaction_map_with_exclusions(batch, redact_speakers, custom_terms, &excluded_originals)
+    build_redaction_map_sticky(
+        batch,
+        redact_speakers,
+        custom_terms,
+        &excluded_originals,
+        &batch.redaction_map,
+    )
 }
 
 pub fn build_redaction_map_with_exclusions(
@@ -91,26 +121,71 @@ pub fn build_redaction_map_with_exclusions(
     custom_terms: &[String],
     excluded_originals: &HashSet<String>,
 ) -> Vec<RedactionEntry> {
+    build_redaction_map_sticky(
+        batch,
+        redact_speakers,
+        custom_terms,
+        excluded_originals,
+        &batch.redaction_map,
+    )
+}
+
+/// Sticky redaction map builder: preserves existing `original -> placeholder` assignments
+/// so adding custom terms or merging batches never shifts placeholders already sent to an AI.
+pub fn build_redaction_map_sticky(
+    batch: &ChatBatch,
+    redact_speakers: bool,
+    custom_terms: &[String],
+    excluded_originals: &HashSet<String>,
+    existing_entries: &[RedactionEntry],
+) -> Vec<RedactionEntry> {
+    let mut existing_by_orig: HashMap<String, String> = HashMap::new();
+    let mut used_placeholders: HashSet<String> = HashSet::new();
+    let mut counters: HashMap<&'static str, usize> = HashMap::new();
+
+    const KNOWN_PREFIXES: &[&str] = &[
+        "人物", "敏感词", "身份证", "手机号", "邮箱", "账号", "金额", "机构",
+    ];
+
+    for prev in existing_entries {
+        let orig = prev.original.trim();
+        let ph = prev.placeholder.trim();
+        if orig.is_empty() || ph.is_empty() {
+            continue;
+        }
+        if !existing_by_orig.contains_key(orig) && used_placeholders.insert(ph.to_string()) {
+            existing_by_orig.insert(orig.to_string(), ph.to_string());
+            for &prefix in KNOWN_PREFIXES {
+                if let Some(idx) = parse_placeholder_index(ph, prefix) {
+                    let entry = counters.entry(prefix).or_insert(0);
+                    if idx > *entry {
+                        *entry = idx;
+                    }
+                    break;
+                }
+            }
+        }
+    }
+
     let mut seen: HashMap<String, String> = HashMap::new();
     let mut entries: Vec<RedactionEntry> = Vec::new();
-    let mut counters: HashMap<&'static str, usize> = HashMap::new();
 
     let mut register = |original: &str, category: &str, prefix: &'static str| {
         let orig = original.trim();
         if orig.is_empty() || seen.contains_key(orig) {
             return;
         }
-        let next = counters.entry(prefix).or_insert(0);
-        *next += 1;
-        let label = if prefix == "人物" {
-            let letter = char::from_u32('A' as u32 + ((*next - 1) % 26) as u32).unwrap_or('X');
-            if *next <= 26 {
-                format!("[人物{letter}]")
-            } else {
-                format!("[人物{}]", *next)
-            }
+        let label = if let Some(sticky) = existing_by_orig.get(orig) {
+            sticky.clone()
         } else {
-            format!("[{prefix}{}]", *next)
+            let next = counters.entry(prefix).or_insert(0);
+            loop {
+                *next += 1;
+                let candidate = format_placeholder(prefix, *next);
+                if used_placeholders.insert(candidate.clone()) {
+                    break candidate;
+                }
+            }
         };
         seen.insert(orig.to_string(), label.clone());
         entries.push(RedactionEntry {

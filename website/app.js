@@ -341,5 +341,60 @@
     });
   });
 
+  // White-box interactive redaction/restore demo (pure local, zero network)
+  const demoToggle = document.getElementById("demo-redact-toggle");
+  const demoOutText = document.getElementById("demo-out-text");
+  const demoOutLabel = document.getElementById("demo-out-label");
+  const demoOutStatus = document.getElementById("demo-out-status");
+  const demoRestoreBtn = document.getElementById("demo-restore-btn");
+  const demoRestorePanel = document.getElementById("demo-restore-panel");
+
+  if (demoToggle && demoOutText) {
+    const rawText = document.getElementById("demo-raw-text")?.textContent || "";
+    const pairs = [
+      ["星河数科科技有限公司", "[机构1]"],
+      ["mingyuan@xinghe.cn", "[邮箱1]"],
+      ["13800138000", "[手机号1]"],
+      ["38.5万元", "[金额1]"],
+      ["张明远", "[人物A]"],
+      ["林总", "[人物B]"],
+    ];
+
+    const escapeHtml = (s) =>
+      s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
+
+    const renderDemo = () => {
+      const enabled = demoToggle.checked;
+      if (demoOutLabel) {
+        demoOutLabel.textContent = enabled
+          ? "发给 AI 的上下文（已脱敏）"
+          : "发给 AI 的上下文（未脱敏原文）";
+      }
+      if (demoOutStatus) {
+        demoOutStatus.textContent = enabled ? "6 处敏感词已替换" : "原文直出";
+      }
+      if (!enabled) {
+        demoOutText.textContent = rawText;
+        return;
+      }
+      let out = escapeHtml(rawText);
+      for (const [orig, ph] of pairs) {
+        const mark = `<mark class="demo-ph" title="原词：${escapeHtml(orig)}">${ph}</mark>`;
+        out = out.split(escapeHtml(orig)).join(mark);
+      }
+      demoOutText.innerHTML = out;
+    };
+
+    demoToggle.addEventListener("change", renderDemo);
+    renderDemo();
+
+    if (demoRestoreBtn && demoRestorePanel) {
+      demoRestoreBtn.addEventListener("click", () => {
+        demoRestorePanel.hidden = false;
+        demoRestoreBtn.textContent = "已演示本机一键还原 ✓";
+      });
+    }
+  }
+
   reportVisit();
 })();

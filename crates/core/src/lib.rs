@@ -11,10 +11,14 @@ pub mod updater;
 
 pub use models::{
     AppSettings, AttachmentItem, AttachmentKind, BatchSummary, ChatBatch, ChatMessage,
-    ImportOutcome, InboxConsumeReport, InboxImportError, OutputFormat, RedactionEntry,
-    RestoreResult,
+    ClipboardRestoreResult, ImportOutcome, InboxConsumeReport, InboxImportError, MergeOutcome,
+    OutputFormat, RedactionEntry, RestoreResult,
 };
-pub use skill::{check_cli_status, install_cli_to_path, CliInstallStatus};
+pub use skill::{
+    check_cli_status, check_skill_status, install_agent_skills, install_agent_skills_with_options,
+    install_cli_to_path, uninstall_agent_skills, CliInstallStatus, SkillFileStatus,
+    SkillInstallReport, SkillStatusReport, SkillUninstallReport,
+};
 pub use store::RelayStore;
 pub use updater::{check_for_updates, UpdateCheckResult};
 
@@ -179,6 +183,7 @@ mod tests {
                 ),
                 kind: AttachmentKind::Image,
                 ocr_text: Some("甲方：星辰科技有限公司".to_string()),
+                selected: true,
             }],
             redacted: true,
             redaction_map: vec![
@@ -205,7 +210,6 @@ mod tests {
                 },
             ],
             include_ocr: true,
-            prompt_prefix: None,
         };
 
         let md = render_batch_with_redaction(&batch, OutputFormat::Markdown, true);
@@ -251,7 +255,8 @@ mod tests {
         assert!(guide.contains("command -v wechat-relay"));
         assert!(guide.contains(MACOS_BUNDLED_CLI_PATH));
         assert!(guide.contains("merge <target-batch-id> <source-batch-id>"));
-        assert!(guide.contains("ocr <batch-id>"));
+        assert!(guide.contains("ocr <batch-id|latest>"));
+        assert!(guide.contains("--to-clipboard"));
     }
 
     #[test]
@@ -453,5 +458,153 @@ mod tests {
             .redaction_map
             .iter()
             .any(|e| e.original.contains("2026年12月15日")));
+    }
+
+    #[test]
+    fn sticky_placeholders_do_not_shift_when_merging_or_adding_custom_terms() {
+        let tmp = TempDir::new().unwrap();
+        let store = RelayStore::open_at(tmp.path().join("data")).unwrap();
+
+        let earlier = store
+            .import_plain_text(
+                "王五 10:00\n报价80000元\n\n张三 10:01\n重复边界消息",
+                None,
+                Some(true),
+                false,
+            )
+            .unwrap();
+        std::thread::sleep(std::time::Duration::from_millis(15));
+        let later = store
+            .import_plain_text(
+                "张三 10:01\n重复边界消息\n\n李四 10:02\n确认预算50000元",
+                None,
+                Some(true),
+                false,
+            )
+            .unwrap();
+
+        let orig_zhang = later
+            .batch
+            .redaction_map
+            .iter()
+            .find(|e| e.original == "张三")
+            .unwrap()
+            .placeholder
+            .clone();
+        let orig_50k = later
+            .batch
+            .redaction_map
+            .iter()
+            .find(|e| e.original == "50000元")
+            .unwrap()
+            .placeholder
+            .clone();
+
+        // Merge earlier into later: messages must be chronologically ordered & deduplicated
+        let merged = store
+            .merge_batches_detailed(&later.batch.id, &earlier.batch.id, false)
+            .unwrap();
+        assert!(merged.reordered);
+        assert_eq!(merged.deduplicated_count, 1);
+        assert_eq!(merged.outcome.batch.messages.len(), 3);
+        assert_eq!(merged.outcome.batch.messages[0].content, "报价80000元");
+        assert_eq!(merged.outcome.batch.messages[1].content, "重复边界消息");
+        assert_eq!(merged.outcome.batch.messages[2].content, "确认预算50000元");
+
+        // Target's existing placeholders MUST stay sticky
+        let after_zhang = merged
+            .outcome
+            .batch
+            .redaction_map
+            .iter()
+            .find(|e| e.original == "张三")
+            .unwrap()
+            .placeholder
+            .clone();
+        let after_50k = merged
+            .outcome
+            .batch
+            .redaction_map
+            .iter()
+            .find(|e| e.original == "50000元")
+            .unwrap()
+            .placeholder
+            .clone();
+        assert_eq!(orig_zhang, after_zhang);
+        assert_eq!(orig_50k, after_50k);
+    }
+
+    #[test]
+    fn excluding_attachment_hides_it_from_rendered_output() {
+        let tmp = TempDir::new().unwrap();
+        let store = RelayStore::open_at(tmp.path().join("data")).unwrap();
+
+        let zip_path = make_test_zip(
+            tmp.path(),
+            &[
+                ("chat.txt", "张三 10:01\n附件发你了".as_bytes()),
+                ("images/quote.png", b"\x89PNG\r\n\x1a\n"),
+                ("images/qrcode.png", b"\x89PNG\r\n\x1a\n"),
+            ],
+        );
+
+        let imported = store
+            .import_paths(&[zip_path], None, Some(false), false)
+            .unwrap();
+        assert_eq!(imported.batch.attachments.len(), 2);
+        let qr = imported
+            .batch
+            .attachments
+            .iter()
+            .find(|a| a.file_name.contains("qrcode"))
+            .unwrap()
+            .clone();
+
+        let updated = store
+            .set_attachment_selected(&imported.batch.id, &qr.id, false, false)
+            .unwrap();
+        assert!(updated.rendered_output.contains("quote.png"));
+        assert!(!updated.rendered_output.contains("qrcode.png"));
+        assert!(updated.rendered_output.contains("附件：1 个"));
+    }
+
+    #[test]
+    fn skill_sync_preserves_user_modified_file_and_uninstalls_official_only() {
+        use crate::skill::{
+            check_skill_status_in_home, install_agent_skills_in_home,
+            uninstall_agent_skills_in_home,
+        };
+
+        let tmp = TempDir::new().unwrap();
+        let home = tmp.path();
+        fs::create_dir_all(home.join(".claude")).unwrap();
+
+        let first = install_agent_skills_in_home(home, false).unwrap();
+        assert_eq!(first.installed_paths.len(), 2);
+        assert!(first.skipped_user_modified.is_empty());
+
+        // User customizes ~/.claude/skills/wechat-relay/SKILL.md without bootstrap marker
+        let claude_skill = home
+            .join(".claude")
+            .join("skills")
+            .join("wechat-relay")
+            .join("SKILL.md");
+        fs::write(&claude_skill, "# My Custom WeChatRelay Skill\nDo custom summary.").unwrap();
+
+        let status = check_skill_status_in_home(home);
+        assert_eq!(status.files.len(), 2);
+        assert!(status.files.iter().any(|f| f.user_modified));
+
+        let second = install_agent_skills_in_home(home, false).unwrap();
+        assert_eq!(second.installed_paths.len(), 1);
+        assert_eq!(second.skipped_user_modified.len(), 1);
+        assert!(fs::read_to_string(&claude_skill)
+            .unwrap()
+            .contains("My Custom WeChatRelay Skill"));
+
+        let removed = uninstall_agent_skills_in_home(home, false).unwrap();
+        assert_eq!(removed.removed_paths.len(), 1);
+        assert_eq!(removed.preserved_user_modified.len(), 1);
+        assert!(claude_skill.exists());
     }
 }

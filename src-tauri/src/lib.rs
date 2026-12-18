@@ -1,23 +1,218 @@
+use serde::Serialize;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
-use tauri::{Emitter, Manager};
+use tauri::menu::{Menu, MenuItem, PredefinedMenuItem};
+use tauri::tray::TrayIconBuilder;
+use tauri::{AppHandle, Emitter, Manager, WindowEvent};
 use wechat_relay_core::clipboard::{read_clipboard, write_clipboard};
 use wechat_relay_core::formatter::{estimate_tokens, render_batch};
-use wechat_relay_core::skill::{install_agent_skills, SkillInstallReport};
 use wechat_relay_core::store::SHARED_EXPORTS_MAX_AGE_SECS;
 use wechat_relay_core::{
     check_cli_status as core_check_cli_status, check_for_updates,
-    install_cli_to_path as core_install_cli_to_path, AppSettings, BatchSummary, ChatBatch,
-    CliInstallStatus, ImportOutcome, OutputFormat, RelayStore, RestoreResult, UpdateCheckResult,
+    check_skill_status as core_check_skill_status, install_agent_skills,
+    install_agent_skills_with_options, install_cli_to_path as core_install_cli_to_path,
+    uninstall_agent_skills, AppSettings, AttachmentKind, BatchSummary, ChatBatch,
+    CliInstallStatus, ClipboardRestoreResult, ImportOutcome, MergeOutcome, OutputFormat,
+    RelayStore, RestoreResult, SkillInstallReport, SkillStatusReport, SkillUninstallReport,
+    UpdateCheckResult,
 };
+
+const TRAY_ID: &str = "main-tray";
 
 #[derive(Default)]
 struct OcrCancelState(Mutex<Option<Arc<AtomicBool>>>);
 
+#[derive(Debug, Clone, Serialize)]
+struct OcrProgressPayload {
+    batch_id: String,
+    done: usize,
+    total: usize,
+    current_file: String,
+}
+
+#[derive(Debug, Clone, Serialize)]
+struct OcrErrorPayload {
+    batch_id: String,
+    error: String,
+}
+
 fn map_err<E: std::fmt::Display>(err: E) -> String {
     err.to_string()
+}
+
+fn show_main_window(app: &AppHandle) {
+    if let Some(win) = app.get_webview_window("main") {
+        let _ = win.show();
+        let _ = win.unminimize();
+        let _ = win.set_focus();
+    }
+}
+
+fn build_tray_menu(app: &AppHandle) -> tauri::Result<Menu<tauri::Wry>> {
+    let (auto_redact, recent_batches) = if let Ok(store) = RelayStore::open_default() {
+        let settings = store.load_settings();
+        let list = store.list_batches(3).unwrap_or_default();
+        (settings.auto_redact_on_import, list)
+    } else {
+        (false, Vec::new())
+    };
+
+    let menu = Menu::new(app)?;
+    let open_item = MenuItem::with_id(app, "open-workbench", "打开工作台", true, None::<&str>)?;
+    let redact_label = if auto_redact {
+        "✓ 导入自动脱敏"
+    } else {
+        "导入自动脱敏"
+    };
+    let toggle_redact_item =
+        MenuItem::with_id(app, "toggle-auto-redact", redact_label, true, None::<&str>)?;
+    let restore_item = MenuItem::with_id(
+        app,
+        "restore-clipboard",
+        "一键还原剪贴板",
+        true,
+        None::<&str>,
+    )?;
+
+    menu.append(&open_item)?;
+    menu.append(&toggle_redact_item)?;
+    menu.append(&restore_item)?;
+    menu.append(&PredefinedMenuItem::separator(app)?)?;
+
+    if recent_batches.is_empty() {
+        let empty = MenuItem::with_id(app, "empty-recent", "暂无历史转发记录", false, None::<&str>)?;
+        menu.append(&empty)?;
+    } else {
+        let header = MenuItem::with_id(
+            app,
+            "recent-header",
+            "最近转发（点击直接复制）",
+            false,
+            None::<&str>,
+        )?;
+        menu.append(&header)?;
+        for batch in recent_batches {
+            let short_title: String = batch.title.chars().take(18).collect();
+            let tag = if batch.redacted { " [脱敏]" } else { "" };
+            let label = format!("{short_title}{tag} ({}条)", batch.selected_count);
+            let item = MenuItem::with_id(
+                app,
+                format!("copy-batch::{}", batch.id),
+                label,
+                true,
+                None::<&str>,
+            )?;
+            menu.append(&item)?;
+        }
+    }
+
+    menu.append(&PredefinedMenuItem::separator(app)?)?;
+    let quit_item = MenuItem::with_id(app, "quit-app", "退出 WeChatRelay", true, None::<&str>)?;
+    menu.append(&quit_item)?;
+    Ok(menu)
+}
+
+fn refresh_tray_menu(app: &AppHandle) {
+    if let Some(tray) = app.tray_by_id(TRAY_ID) {
+        if let Ok(menu) = build_tray_menu(app) {
+            let _ = tray.set_menu(Some(menu));
+        }
+    }
+}
+
+fn spawn_background_ocr(app: AppHandle, batch_id: String, force: bool) {
+    let cancel_flag = Arc::new(AtomicBool::new(false));
+    {
+        let state = app.state::<OcrCancelState>();
+        if let Ok(mut guard) = state.0.lock() {
+            if let Some(prev) = guard.replace(cancel_flag.clone()) {
+                prev.store(true, Ordering::Relaxed);
+            }
+        };
+    }
+
+    let handle_for_task = app.clone();
+    let flag_for_task = cancel_flag.clone();
+    let batch_id_for_task = batch_id.clone();
+
+    tauri::async_runtime::spawn(async move {
+        let emit_handle = handle_for_task.clone();
+        let emit_batch_id = batch_id_for_task.clone();
+        let worker_flag = flag_for_task.clone();
+
+        let res = tauri::async_runtime::spawn_blocking(move || {
+            let store = RelayStore::open_default().map_err(map_err)?;
+            store
+                .run_ocr_for_batch_with_progress(
+                    &emit_batch_id,
+                    force,
+                    true,
+                    Some(&worker_flag),
+                    |done, total, file_name| {
+                        let _ = emit_handle.emit(
+                            "ocr-progress",
+                            OcrProgressPayload {
+                                batch_id: emit_batch_id.clone(),
+                                done,
+                                total,
+                                current_file: file_name.to_string(),
+                            },
+                        );
+                    },
+                )
+                .map_err(map_err)
+        })
+        .await
+        .map_err(map_err)
+        .and_then(|r| r);
+
+        let state = handle_for_task.state::<OcrCancelState>();
+        if let Ok(mut guard) = state.0.lock() {
+            if guard
+                .as_ref()
+                .map(|f| Arc::ptr_eq(f, &flag_for_task))
+                .unwrap_or(false)
+            {
+                *guard = None;
+            }
+        }
+
+        match res {
+            Ok(outcome) => {
+                let _ = handle_for_task.emit("ocr-finished", outcome);
+                refresh_tray_menu(&handle_for_task);
+            }
+            Err(err) => {
+                let _ = handle_for_task.emit(
+                    "ocr-error",
+                    OcrErrorPayload {
+                        batch_id: batch_id_for_task,
+                        error: err,
+                    },
+                );
+            }
+        }
+    });
+}
+
+fn maybe_trigger_auto_ocr(app: &AppHandle, outcome: &ImportOutcome) {
+    let Ok(store) = RelayStore::open_default() else {
+        return;
+    };
+    let settings = store.load_settings();
+    if !settings.auto_ocr_images {
+        return;
+    }
+    let has_images = outcome
+        .batch
+        .attachments
+        .iter()
+        .any(|a| a.selected && a.kind == AttachmentKind::Image && a.ocr_text.is_none());
+    if has_images {
+        spawn_background_ocr(app.clone(), outcome.batch.id.clone(), false);
+    }
 }
 
 #[tauri::command]
@@ -51,35 +246,50 @@ fn copy_rendered(batch_id: String, format: OutputFormat) -> Result<String, Strin
 }
 
 #[tauri::command]
-fn import_paths(paths: Vec<String>) -> Result<ImportOutcome, String> {
+fn import_paths(app: AppHandle, paths: Vec<String>) -> Result<ImportOutcome, String> {
     let store = RelayStore::open_default().map_err(map_err)?;
     let path_bufs: Vec<PathBuf> = paths.into_iter().map(PathBuf::from).collect();
-    store
+    let outcome = store
         .import_paths(&path_bufs, None, None, true)
-        .map_err(map_err)
+        .map_err(map_err)?;
+    refresh_tray_menu(&app);
+    maybe_trigger_auto_ocr(&app, &outcome);
+    Ok(outcome)
 }
 
 #[tauri::command]
-fn import_plain_text(text: String, title: Option<String>) -> Result<ImportOutcome, String> {
+fn import_plain_text(
+    app: AppHandle,
+    text: String,
+    title: Option<String>,
+) -> Result<ImportOutcome, String> {
     let store = RelayStore::open_default().map_err(map_err)?;
-    store
+    let outcome = store
         .import_plain_text(&text, title, None, true)
-        .map_err(map_err)
+        .map_err(map_err)?;
+    refresh_tray_menu(&app);
+    Ok(outcome)
 }
 
 #[tauri::command]
-fn import_from_clipboard() -> Result<ImportOutcome, String> {
+fn import_from_clipboard(app: AppHandle) -> Result<ImportOutcome, String> {
     let text = read_clipboard().map_err(map_err)?;
     let store = RelayStore::open_default().map_err(map_err)?;
-    store
+    let outcome = store
         .import_plain_text(&text, Some("剪贴板导入".to_string()), None, true)
-        .map_err(map_err)
+        .map_err(map_err)?;
+    refresh_tray_menu(&app);
+    Ok(outcome)
 }
 
 #[tauri::command]
-fn set_redacted(batch_id: String, redacted: bool) -> Result<ImportOutcome, String> {
+fn set_redacted(app: AppHandle, batch_id: String, redacted: bool) -> Result<ImportOutcome, String> {
     let store = RelayStore::open_default().map_err(map_err)?;
-    store.set_redacted(&batch_id, redacted, true).map_err(map_err)
+    let outcome = store
+        .set_redacted(&batch_id, redacted, true)
+        .map_err(map_err)?;
+    refresh_tray_menu(&app);
+    Ok(outcome)
 }
 
 #[tauri::command]
@@ -96,13 +306,16 @@ fn toggle_redaction_entry(
 
 #[tauri::command]
 fn add_custom_redact_term(
+    app: AppHandle,
     batch_id: Option<String>,
     term: String,
 ) -> Result<Option<ImportOutcome>, String> {
     let store = RelayStore::open_default().map_err(map_err)?;
-    store
+    let outcome = store
         .add_custom_redact_term(batch_id.as_deref(), &term, true)
-        .map_err(map_err)
+        .map_err(map_err)?;
+    refresh_tray_menu(&app);
+    Ok(outcome)
 }
 
 #[tauri::command]
@@ -118,19 +331,36 @@ fn set_message_selected(
 }
 
 #[tauri::command]
-fn set_prompt_prefix(
+fn set_messages_selected_bulk(
     batch_id: String,
-    prompt_prefix: Option<String>,
+    updates: Vec<(String, bool)>,
 ) -> Result<ImportOutcome, String> {
     let store = RelayStore::open_default().map_err(map_err)?;
     store
-        .set_prompt_prefix(&batch_id, prompt_prefix, true)
+        .set_messages_selected_bulk(&batch_id, &updates, true)
         .map_err(map_err)
 }
 
 #[tauri::command]
-async fn run_ocr(
+fn set_attachment_selected(
+    app: AppHandle,
     batch_id: String,
+    attachment_id: String,
+    selected: bool,
+) -> Result<ImportOutcome, String> {
+    let store = RelayStore::open_default().map_err(map_err)?;
+    let outcome = store
+        .set_attachment_selected(&batch_id, &attachment_id, selected, true)
+        .map_err(map_err)?;
+    refresh_tray_menu(&app);
+    Ok(outcome)
+}
+
+#[tauri::command]
+async fn run_ocr(
+    app: AppHandle,
+    batch_id: String,
+    force: Option<bool>,
     state: tauri::State<'_, OcrCancelState>,
 ) -> Result<ImportOutcome, String> {
     let cancel_flag = Arc::new(AtomicBool::new(false));
@@ -142,10 +372,30 @@ async fn run_ocr(
     }
 
     let worker_flag = cancel_flag.clone();
+    let emit_handle = app.clone();
+    let emit_batch_id = batch_id.clone();
+    let force_run = force.unwrap_or(false);
+
     let res = tauri::async_runtime::spawn_blocking(move || {
         let store = RelayStore::open_default().map_err(map_err)?;
         store
-            .run_ocr_for_batch_with_cancel(&batch_id, true, Some(&worker_flag))
+            .run_ocr_for_batch_with_progress(
+                &emit_batch_id,
+                force_run,
+                true,
+                Some(&worker_flag),
+                |done, total, file_name| {
+                    let _ = emit_handle.emit(
+                        "ocr-progress",
+                        OcrProgressPayload {
+                            batch_id: emit_batch_id.clone(),
+                            done,
+                            total,
+                            current_file: file_name.to_string(),
+                        },
+                    );
+                },
+            )
             .map_err(map_err)
     })
     .await
@@ -160,6 +410,9 @@ async fn run_ocr(
             *guard = None;
         }
     }
+    if res.is_ok() {
+        refresh_tray_menu(&app);
+    }
     res
 }
 
@@ -173,29 +426,55 @@ fn cancel_ocr(state: tauri::State<'_, OcrCancelState>) -> Result<(), String> {
 }
 
 #[tauri::command]
-fn merge_batches(target_id: String, source_id: String) -> Result<ImportOutcome, String> {
+fn merge_batches(
+    app: AppHandle,
+    target_id: String,
+    source_id: String,
+) -> Result<ImportOutcome, String> {
     let store = RelayStore::open_default().map_err(map_err)?;
-    store
+    let outcome = store
         .merge_batches(&target_id, &source_id, true)
-        .map_err(map_err)
+        .map_err(map_err)?;
+    refresh_tray_menu(&app);
+    Ok(outcome)
 }
 
 #[tauri::command]
-fn rename_batch(batch_id: String, new_title: String) -> Result<ChatBatch, String> {
+fn merge_batches_detailed(
+    app: AppHandle,
+    target_id: String,
+    source_id: String,
+) -> Result<MergeOutcome, String> {
     let store = RelayStore::open_default().map_err(map_err)?;
-    store.rename_batch(&batch_id, &new_title).map_err(map_err)
+    let merged = store
+        .merge_batches_detailed(&target_id, &source_id, true)
+        .map_err(map_err)?;
+    refresh_tray_menu(&app);
+    Ok(merged)
 }
 
 #[tauri::command]
-fn delete_batch(batch_id: String) -> Result<(), String> {
+fn rename_batch(app: AppHandle, batch_id: String, new_title: String) -> Result<ChatBatch, String> {
     let store = RelayStore::open_default().map_err(map_err)?;
-    store.delete_batch(&batch_id).map_err(map_err)
+    let batch = store.rename_batch(&batch_id, &new_title).map_err(map_err)?;
+    refresh_tray_menu(&app);
+    Ok(batch)
 }
 
 #[tauri::command]
-fn clear_all_batches() -> Result<usize, String> {
+fn delete_batch(app: AppHandle, batch_id: String) -> Result<(), String> {
     let store = RelayStore::open_default().map_err(map_err)?;
-    store.clear_all_batches().map_err(map_err)
+    store.delete_batch(&batch_id).map_err(map_err)?;
+    refresh_tray_menu(&app);
+    Ok(())
+}
+
+#[tauri::command]
+fn clear_all_batches(app: AppHandle) -> Result<usize, String> {
+    let store = RelayStore::open_default().map_err(map_err)?;
+    let removed = store.clear_all_batches().map_err(map_err)?;
+    refresh_tray_menu(&app);
+    Ok(removed)
 }
 
 #[tauri::command]
@@ -211,11 +490,61 @@ fn restore_text_detailed(
     copy_to_clipboard: bool,
 ) -> Result<RestoreResult, String> {
     let store = RelayStore::open_default().map_err(map_err)?;
-    let result = store.restore_text_detailed(&batch_id, &text).map_err(map_err)?;
+    let result = store
+        .restore_text_detailed(&batch_id, &text)
+        .map_err(map_err)?;
     if copy_to_clipboard {
         write_clipboard(&result.restored_text).map_err(map_err)?;
     }
     Ok(result)
+}
+
+#[tauri::command]
+fn restore_clipboard(batch_id: Option<String>) -> Result<ClipboardRestoreResult, String> {
+    let clip = read_clipboard().map_err(map_err)?;
+    let store = RelayStore::open_default().map_err(map_err)?;
+    let result = store
+        .restore_text_auto(batch_id.as_deref(), &clip)
+        .map_err(map_err)?;
+    if result.replaced_count > 0 {
+        write_clipboard(&result.restored_text).map_err(map_err)?;
+    }
+    Ok(result)
+}
+
+#[tauri::command]
+fn reveal_in_finder(path: String) -> Result<(), String> {
+    let p = PathBuf::from(&path);
+    if !p.exists() {
+        return Err(format!("文件不存在：{}", p.display()));
+    }
+    #[cfg(target_os = "macos")]
+    {
+        std::process::Command::new("open")
+            .arg("-R")
+            .arg(&p)
+            .spawn()
+            .map_err(map_err)?;
+    }
+    #[cfg(target_os = "windows")]
+    {
+        use std::os::windows::process::CommandExt;
+        const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+        std::process::Command::new("explorer")
+            .creation_flags(CREATE_NO_WINDOW)
+            .arg(format!("/select,{}", p.display()))
+            .spawn()
+            .map_err(map_err)?;
+    }
+    #[cfg(target_os = "linux")]
+    {
+        let target = p.parent().unwrap_or(&p);
+        std::process::Command::new("xdg-open")
+            .arg(target)
+            .spawn()
+            .map_err(map_err)?;
+    }
+    Ok(())
 }
 
 #[tauri::command]
@@ -225,16 +554,27 @@ fn get_settings() -> Result<AppSettings, String> {
 }
 
 #[tauri::command]
-fn save_settings(settings: AppSettings) -> Result<(), String> {
+fn save_settings(app: AppHandle, settings: AppSettings) -> Result<(), String> {
     let store = RelayStore::open_default().map_err(map_err)?;
     store.save_settings(&settings).map_err(map_err)?;
     let _ = store.prune_expired_batches();
+    refresh_tray_menu(&app);
     Ok(())
 }
 
 #[tauri::command]
-fn install_skill() -> Result<SkillInstallReport, String> {
-    install_agent_skills().map_err(map_err)
+fn check_skill_status() -> Result<SkillStatusReport, String> {
+    core_check_skill_status().map_err(map_err)
+}
+
+#[tauri::command]
+fn install_skill(force: Option<bool>) -> Result<SkillInstallReport, String> {
+    install_agent_skills_with_options(force.unwrap_or(false)).map_err(map_err)
+}
+
+#[tauri::command]
+fn uninstall_skill(force: Option<bool>) -> Result<SkillUninstallReport, String> {
+    uninstall_agent_skills(force.unwrap_or(false)).map_err(map_err)
 }
 
 #[tauri::command]
@@ -286,9 +626,14 @@ fn open_external_url(url: String) -> Result<(), String> {
 }
 
 #[tauri::command]
-fn consume_inbox() -> Result<Vec<ImportOutcome>, String> {
+fn consume_inbox(app: AppHandle) -> Result<Vec<ImportOutcome>, String> {
     let store = RelayStore::open_default().map_err(map_err)?;
-    store.consume_inbox(true).map_err(map_err)
+    let outcomes = store.consume_inbox(true).map_err(map_err)?;
+    if let Some(last) = outcomes.last() {
+        refresh_tray_menu(&app);
+        maybe_trigger_auto_ocr(&app, last);
+    }
+    Ok(outcomes)
 }
 
 #[cfg(target_os = "windows")]
@@ -356,8 +701,19 @@ pub fn run() {
 
     tauri::Builder::default()
         .manage(OcrCancelState::default())
+        .on_window_event(|window, event| {
+            if let WindowEvent::CloseRequested { api, .. } = event {
+                let close_to_tray = RelayStore::open_default()
+                    .map(|s| s.load_settings().close_to_tray)
+                    .unwrap_or(true);
+                if close_to_tray {
+                    api.prevent_close();
+                    let _ = window.hide();
+                }
+            }
+        })
         .setup(move |app| {
-            // Startup housekeeping: install Agent Skill, mirror settings to ShareExtension,
+            // Startup housekeeping: install Agent Skill (preserving user edits), mirror settings,
             // prune expired history and stale SharedExports.
             let should_check_updates = if let Ok(store) = RelayStore::open_default() {
                 let settings = store.load_settings();
@@ -372,6 +728,52 @@ pub fn run() {
                 true
             };
 
+            // System menu bar / tray icon for lightweight background relay
+            if let Ok(menu) = build_tray_menu(app.handle()) {
+                let mut builder = TrayIconBuilder::with_id(TRAY_ID)
+                    .menu(&menu)
+                    .tooltip("WeChatRelay · 微信 AI 上下文工作台")
+                    .on_menu_event(|app_handle, event| {
+                        let id = event.id().as_ref();
+                        if id == "open-workbench" {
+                            show_main_window(app_handle);
+                        } else if id == "quit-app" {
+                            app_handle.exit(0);
+                        } else if id == "toggle-auto-redact" {
+                            if let Ok(store) = RelayStore::open_default() {
+                                let mut s = store.load_settings();
+                                s.auto_redact_on_import = !s.auto_redact_on_import;
+                                let _ = store.save_settings(&s);
+                                let _ = app_handle.emit("settings-updated", s);
+                                refresh_tray_menu(app_handle);
+                            }
+                        } else if id == "restore-clipboard" {
+                            if let Ok(clip) = read_clipboard() {
+                                if let Ok(store) = RelayStore::open_default() {
+                                    if let Ok(res) = store.restore_text_auto(None, &clip) {
+                                        if res.replaced_count > 0 {
+                                            let _ = write_clipboard(&res.restored_text);
+                                        }
+                                        let _ = app_handle.emit("clipboard-restored", res);
+                                    }
+                                }
+                            }
+                        } else if let Some(batch_id) = id.strip_prefix("copy-batch::") {
+                            if let Ok(store) = RelayStore::open_default() {
+                                if let Ok(batch) = store.get_batch(batch_id) {
+                                    let fmt = store.load_settings().default_format;
+                                    let rendered = render_batch(&batch, fmt);
+                                    let _ = write_clipboard(&rendered);
+                                }
+                            }
+                        }
+                    });
+                if let Some(icon) = app.default_window_icon().cloned() {
+                    builder = builder.icon(icon);
+                }
+                let _ = builder.build(app);
+            }
+
             #[cfg(target_os = "windows")]
             ensure_windows_sendto_shortcut();
 
@@ -380,10 +782,12 @@ pub fn run() {
                 let files = launch_files.clone();
                 let launch_handle = app.handle().clone();
                 std::thread::spawn(move || {
-                    std::thread::sleep(Duration::from_millis(500));
+                    std::thread::sleep(Duration::from_millis(350));
                     if let Ok(store) = RelayStore::open_default() {
                         match store.import_paths(&files, None, None, true) {
                             Ok(outcome) => {
+                                refresh_tray_menu(&launch_handle);
+                                maybe_trigger_auto_ocr(&launch_handle, &outcome);
                                 let _ = launch_handle.emit("inbox-imported", outcome);
                             }
                             Err(err) => {
@@ -418,10 +822,10 @@ pub fn run() {
                 });
             }
 
-            // Watch shared inbox directory for archives dropped by macOS ShareExtension / Windows ShareTarget
+            // Fast-polling shared inbox watcher (200ms) for archives dropped by ShareExtension / ShareTarget
             let handle = app.handle().clone();
             std::thread::spawn(move || loop {
-                std::thread::sleep(Duration::from_millis(800));
+                std::thread::sleep(Duration::from_millis(200));
                 if let Ok(store) = RelayStore::open_default() {
                     if let Ok(report) = store.consume_inbox_detailed(true) {
                         for err in report.failed {
@@ -430,13 +834,11 @@ pub fn run() {
                         if let Some(last) = report.imported.last() {
                             let settings = store.load_settings();
                             if settings.popup_on_import {
-                                if let Some(win) = handle.get_webview_window("main") {
-                                    let _ = win.show();
-                                    let _ = win.unminimize();
-                                    let _ = win.set_focus();
-                                }
+                                show_main_window(&handle);
                             }
+                            refresh_tray_menu(&handle);
                             let _ = handle.emit("inbox-imported", last);
+                            maybe_trigger_auto_ocr(&handle, last);
                         }
                     }
                 }
@@ -456,18 +858,24 @@ pub fn run() {
             toggle_redaction_entry,
             add_custom_redact_term,
             set_message_selected,
-            set_prompt_prefix,
+            set_messages_selected_bulk,
+            set_attachment_selected,
             run_ocr,
             cancel_ocr,
             merge_batches,
+            merge_batches_detailed,
             rename_batch,
             delete_batch,
             clear_all_batches,
             restore_text,
             restore_text_detailed,
+            restore_clipboard,
+            reveal_in_finder,
             get_settings,
             save_settings,
+            check_skill_status,
             install_skill,
+            uninstall_skill,
             check_cli_status,
             install_cli_to_path,
             check_update,

@@ -120,11 +120,42 @@
       </header>
 
       <div class="release-list">
-        <article class="release-entry is-latest" id="v0.1.7">
+        <article class="release-entry is-latest" id="v0.2.0">
+          <div class="release-top">
+            <div class="release-ver-wrap">
+              <h2 class="release-ver" translate="no">v0.2.0</h2>
+              <span class="release-tag-latest">最新版本</span>
+            </div>
+            <span class="release-date">2026-12-18</span>
+          </div>
+          <p class="release-summary">
+            聚焦主路径断层与确定性隐私边界的重磅打磨：新增菜单栏轻量托盘常驻、CLI 零明文回吐还原、正序合并自动去重、后台异步可取消 OCR，以及桌面工作台纸墨质感统一。
+          </p>
+          <ul class="release-bullets">
+            <li><strong>CLI 零明文回吐还原 + 一键还原剪贴板</strong>：<code>wechat-relay restore</code> 新增 <code>--to-clipboard</code> 与 <code>--out</code>（支持 <code>latest</code> 别名），不再把还原明文打印回 Agent 上下文；桌面端与托盘支持 <code>⌘⇧V</code> 一键还原剪贴板。</li>
+            <li><strong>多批合并按时间正序 + 自动去重 + 稳定占位符</strong>：修复合并顺序倒置问题，自动过滤分批转发边界的重叠消息；锁定已有 <code>[人物A]</code>/<code>[金额1]</code> 编号不漂移；3 分钟内连续转发自动弹出单行合并提示。</li>
+            <li><strong>秒级入库 + 后台异步可取消 OCR</strong>：导入文字不再被多图 OCR 阻塞，百毫秒内完成复制，后台实时上报识别进度并支持随时取消（保留已识别部分结果）。</li>
+            <li><strong>轻量菜单栏托盘常驻</strong>：关闭主窗口默认隐藏到菜单栏常驻，开启自动脱敏也能秒级静默处理转发；托盘提供一键开关自动脱敏、一键还原剪贴板与最近 3 批直接复制。</li>
+            <li><strong>工作台白盒与减法</strong>：新增附件可控勾选条与文件定位、发言人快筛与噪音折叠开关、划词一键脱敏、占位符高亮悬停看原词；顶栏精简为 4 项高频动作，同步单色纸墨浅/深双模式与 24px 原生底栏。</li>
+            <li><strong>Agent Skill 透明管控</strong>：设置页展示所有写入路径与手改保护状态，支持开关自动同步与一键移除官方 Skill；官网新增页面内白盒脱敏交互演示。</li>
+          </ul>
+          <div class="release-links">
+            <a class="btn btn-primary btn-sm" href="../#downloads">前往下载</a>
+            <a
+              class="btn btn-sm"
+              href="https://github.com/chujianyun/WeChatRelay/releases/tag/v0.2.0"
+              target="_blank"
+              rel="noopener noreferrer"
+            >
+              在 GitHub 查看 v0.2.0 →
+            </a>
+          </div>
+        </article>
+
+        <article class="release-entry" id="v0.1.7">
           <div class="release-top">
             <div class="release-ver-wrap">
               <h2 class="release-ver" translate="no">v0.1.7</h2>
-              <span class="release-tag-latest">最新版本</span>
             </div>
             <span class="release-date">2026-12-16</span>
           </div>

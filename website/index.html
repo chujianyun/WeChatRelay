@@ -236,13 +236,16 @@
               <div class="toast-left">
                 <span class="toast-check" aria-hidden="true">✓</span>
                 <div>
-                  <div class="toast-title">已复制 Markdown 到剪贴板（428 字 · 2 附件）</div>
+                  <div class="toast-title">
+                    原文已复制（未脱敏 · 428 字 · 2 附件）
+                    <span class="demo-pill">示例</span>
+                  </div>
                   <div class="toast-desc">
-                    可在任意 AI 软件直接 ⌘V 粘贴，或直接对智能体说：「根据刚才转发的微信聊天，帮我…」
+                    可直接 ⌘V 粘贴；开启菜单栏常驻与「导入自动脱敏」后，将在百毫秒内静默脱敏并写入剪贴板。
                   </div>
                 </div>
               </div>
-              <span class="btn btn-sm" aria-hidden="true">打开工作台（按需脱敏）</span>
+              <span class="btn btn-sm" aria-hidden="true">打开工作台（脱敏）</span>
             </div>
           </div>
         </div>
@@ -271,25 +274,25 @@
 
             <div class="hairline-cell">
               <span class="card-tag">02 · 本地脱敏</span>
-              <h3>敏感信息替换与一键还原</h3>
+              <h3>敏感信息替换与零回吐还原</h3>
               <p>
-                聊天里有人名、手机号、公司名或报价金额时，可在工作台一键替换成 [人物A]、[金额1]；AI 写完回复后再一键还原成原文。
+                本机自动替换人名、手机号、公司名与报价金额，支持划词添加与稳定编号锁定；AI 写完回复后按 ⌘⇧V 或 CLI <code>--to-clipboard</code> 一键还原进剪贴板，明文绝不回吐给模型。
               </p>
             </div>
 
             <div class="hairline-cell">
               <span class="card-tag">03 · 离线 OCR</span>
-              <h3>系统原生识别截图文字</h3>
+              <h3>异步离线识别截图文字</h3>
               <p>
-                直接调用 macOS Apple Vision / Windows WinRT 离线识别聊天截图中的文字并写进 Markdown，纯文本模型也能看懂截图内容。
+                先在百毫秒内完成文字入库与复制，再于后台异步调用 Apple Vision / Windows WinRT 识别截图文字（随时可取消），并支持单独排除不想发给 AI 的隐私图片。
               </p>
             </div>
 
             <div class="hairline-cell">
               <span class="card-tag">04 · 多批合并</span>
-              <h3>突破微信 100 条转发上限</h3>
+              <h3>按时间正序合并与自动去重</h3>
               <p>
-                长对话需要分两次多选转发时，可在工作台或用命令行把多个批次合并成一份完整上下文，再统一发给 AI。
+                超过微信 100 条转发上限分批转发时，自动感知连续批次并按时间正序拼接、去除边界重叠消息，原有脱敏编号保持不变。
               </p>
             </div>
 
@@ -317,6 +320,93 @@
               <li>不介意把包含人名、手机号、公司名和报价的原始聊天直接发给云端模型，不需要本机脱敏。</li>
               <li>微信桌面端尚未升级到 4.1+，且不希望通过导出文件或剪贴板导入。</li>
             </ul>
+          </div>
+        </div>
+      </section>
+
+      <section id="privacy-demo" class="block">
+        <div class="wrap">
+          <div class="section-head">
+            <div>
+              <p class="eyebrow">脱敏白盒演示</p>
+              <h2>不敢开脱敏？<span>先看清 AI 真正收到什么。</span></h2>
+            </div>
+            <p class="sub">
+              下面是一段虚构的客户报价聊天。切换开关即可在浏览器内直观体验本机替换与还原，不发送任何请求。
+            </p>
+          </div>
+
+          <div class="whitebox-demo">
+            <div class="whitebox-toolbar">
+              <div class="whitebox-toolbar-left">
+                <span class="demo-pill">虚构示例数据</span>
+                <label class="whitebox-switch">
+                  <input type="checkbox" id="demo-redact-toggle" checked />
+                  <span>开启本机自动脱敏</span>
+                </label>
+              </div>
+              <button type="button" class="btn btn-primary btn-sm" id="demo-restore-btn">
+                模拟 AI 写完回复并一键还原 →
+              </button>
+            </div>
+
+            <div class="whitebox-grid">
+              <div class="whitebox-col">
+                <div class="whitebox-col-head">
+                  <span>你在微信里转发的原文</span>
+                  <span class="whitebox-meta">仅留在本机</span>
+                </div>
+                <pre class="whitebox-code" id="demo-raw-text">**张明远** `14:18`
+林总，星河数科科技有限公司那边确认首期预算 38.5万元，合同发到 mingyuan@xinghe.cn，联系手机 13800138000。
+
+**林总** `14:20`
+收到，明早发正式报价单，附件附上了底价表。</pre>
+              </div>
+
+              <div class="whitebox-col whitebox-col-out">
+                <div class="whitebox-col-head">
+                  <span id="demo-out-label">发给 AI 的上下文（已脱敏）</span>
+                  <span class="whitebox-status" id="demo-out-status">6 处敏感词已替换</span>
+                </div>
+                <div class="whitebox-code" id="demo-out-text"></div>
+              </div>
+            </div>
+
+            <div class="whitebox-restore" id="demo-restore-panel" hidden>
+              <div class="whitebox-restore-head">
+                <span>AI 返回的回复草稿（仅含占位符）→ 本机一键还原进剪贴板</span>
+                <span class="whitebox-restore-badge">已还原 4 处 · 模型全程未见明文</span>
+              </div>
+              <div class="whitebox-restore-grid">
+                <div class="whitebox-restore-box">
+                  已与 <mark class="demo-ph" title="原词：张明远">[人物A]</mark> 对齐，<mark class="demo-ph" title="原词：星河数科科技有限公司">[机构1]</mark> 首期按 <mark class="demo-ph" title="原词：38.5万元">[金额1]</mark> 推进，明早发至 <mark class="demo-ph" title="原词：mingyuan@xinghe.cn">[邮箱1]</mark>。
+                </div>
+                <div class="whitebox-restore-box whitebox-restore-final">
+                  已与 <strong>张明远</strong> 对齐，<strong>星河数科科技有限公司</strong> 首期按 <strong>38.5万元</strong> 推进，明早发至 <strong>mingyuan@xinghe.cn</strong>。
+                </div>
+              </div>
+            </div>
+          </div>
+
+          <div class="workbench-showcase">
+            <div class="media-frame">
+              <img
+                class="zoomable-media theme-shot-light"
+                src="https://mingmingruyue-hz.oss-cn-hangzhou.aliyuncs.com/2025/wechatrelay-v020-workbench-light.png"
+                alt="WeChatRelay v0.2.0 桌面工作台浅色界面：消息快筛、附件排除、脱敏占位符高亮与一键还原剪贴板"
+                loading="lazy"
+              />
+              <img
+                class="zoomable-media theme-shot-dark"
+                src="https://mingmingruyue-hz.oss-cn-hangzhou.aliyuncs.com/2025/wechatrelay-v020-workbench-dark.png"
+                alt="WeChatRelay v0.2.0 桌面工作台深色界面：消息快筛、附件排除、脱敏占位符高亮与一键还原剪贴板"
+                loading="lazy"
+              />
+            </div>
+            <div class="media-caption">
+              <span>v0.2.0 桌面工作台真实界面：附件单选排除、占位符高亮、连续转发正序合并与 ⌘⇧V 一键还原剪贴板</span>
+              <span>点击放大 · 随页面自动切换深浅双版</span>
+            </div>
           </div>
         </div>
       </section>
