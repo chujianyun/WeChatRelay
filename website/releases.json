@@ -32,10 +32,10 @@
       "label": "Windows · 64 位主力版",
       "subtitle": "Windows x64",
       "format": "EXE",
-      "filename": "WeChatRelay_0.1.7_x64-setup.exe",
-      "url": "https://mingmingruyue-hz.oss-cn-hangzhou.aliyuncs.com/2025/WeChatRelay_0.1.7_x64-setup.exe",
-      "sizeText": "4.2 MB",
-      "sha256": "aaae4f3fc6925045890176742e524978c47c8df6a2892eebd1f0541fc7104540"
+      "filename": "WeChatRelay_0.2.0_x64-setup.exe",
+      "url": "https://mingmingruyue-hz.oss-cn-hangzhou.aliyuncs.com/2025/WeChatRelay_0.2.0_x64-setup.exe",
+      "sizeText": "4.3 MB",
+      "sha256": "27928947447caa1d71b02ca5dae8907ce4e6991e212ef9b4bf36c59122c8a4dd"
     },
     {
       "id": "windows-arm64",
@@ -43,10 +43,10 @@
       "label": "Windows · ARM64 原生版",
       "subtitle": "Windows ARM64",
       "format": "EXE",
-      "filename": "WeChatRelay_0.1.7_arm64-setup.exe",
-      "url": "https://mingmingruyue-hz.oss-cn-hangzhou.aliyuncs.com/2025/WeChatRelay_0.1.7_arm64-setup.exe",
-      "sizeText": "3.4 MB",
-      "sha256": "efe98fb5420408387bef7ee136c1bbe874af7d6997754833d6a512a5ee4e25ac"
+      "filename": "WeChatRelay_0.2.0_arm64-setup.exe",
+      "url": "https://mingmingruyue-hz.oss-cn-hangzhou.aliyuncs.com/2025/WeChatRelay_0.2.0_arm64-setup.exe",
+      "sizeText": "3.6 MB",
+      "sha256": "720eac49dfb0b4d074587de6b2297a19f4ec6e7bf0f3d5e6b8484219a0820e14"
     }
   ]
 }
