@@ -1,8 +1,8 @@
 {
-  "version": "0.1.7",
-  "releasedAt": "2026-12-16",
-  "releaseUrl": "https://relay.wumingai.xyz/releases/#v0.1.7",
-  "notes": "优化更新提醒交互：无新版本时隐藏左上角更新按钮，有新版本时亮绿色提示，并在设置中保留手动检查更新入口",
+  "version": "0.2.0",
+  "releasedAt": "2026-12-18",
+  "releaseUrl": "https://relay.wumingai.xyz/releases/#v0.2.0",
+  "notes": "CLI 还原零明文回吐与一键还原剪贴板 (⌘⇧V)、正序合并自动去重与稳定脱敏编号、秒级入库与后台异步可取消 OCR、菜单栏轻量托盘常驻、工作台附件可控条/占位符高亮/划词脱敏/单色纸墨统一，以及 Agent Skill 透明管控与官网白盒脱敏演示",
   "artifacts": [
     {
       "id": "macos-arm64",
@@ -10,10 +10,10 @@
       "label": "macOS · Apple 芯片（M1 / M2 / M3 / M4）",
       "subtitle": "Apple Silicon (arm64)",
       "format": "DMG",
-      "filename": "WeChatRelay_0.1.7_aarch64.dmg",
-      "url": "https://mingmingruyue-hz.oss-cn-hangzhou.aliyuncs.com/2025/WeChatRelay_0.1.7_aarch64.dmg",
-      "sizeText": "10 MB",
-      "sha256": "18033e608aaa553f4d87345fea4f1d939b8e82cf92a247713ac463d7246681e8"
+      "filename": "WeChatRelay_0.2.0_aarch64.dmg",
+      "url": "https://mingmingruyue-hz.oss-cn-hangzhou.aliyuncs.com/2025/WeChatRelay_0.2.0_aarch64.dmg",
+      "sizeText": "11 MB",
+      "sha256": "dec5c70a94d8f0e194b0615aa071b95a1fcc5ecdca33b30c5b55fb5c83fa43c5"
     },
     {
       "id": "macos-x86_64",
@@ -21,10 +21,10 @@
       "label": "macOS · Intel 芯片",
       "subtitle": "Intel (x86_64)",
       "format": "DMG",
-      "filename": "WeChatRelay_0.1.7_x64.dmg",
-      "url": "https://mingmingruyue-hz.oss-cn-hangzhou.aliyuncs.com/2025/WeChatRelay_0.1.7_x64.dmg",
+      "filename": "WeChatRelay_0.2.0_x64.dmg",
+      "url": "https://mingmingruyue-hz.oss-cn-hangzhou.aliyuncs.com/2025/WeChatRelay_0.2.0_x64.dmg",
       "sizeText": "11 MB",
-      "sha256": "c664d950b36e3edbf76fe1106c883c60e9eaf9e23bb12d10d4878209bb7c469f"
+      "sha256": "b7c87447bb6da0abb60e264b642247786e7d9e81b1efc8650396d348a4687690"
     },
     {
       "id": "windows-x64",
