@@ -1,5 +1,33 @@
 export type AttachmentKind = "image" | "video" | "audio" | "file";
 export type OutputFormat = "markdown" | "xml" | "plain";
+export type ThemeMode = "system" | "light" | "dark";
+
+export type UpdateStatus =
+  | { kind: "idle" }
+  | { kind: "checking" }
+  | {
+      kind: "downloading";
+      version: string;
+      downloadedBytes: number;
+      totalBytes: number | null;
+    }
+  | {
+      kind: "ready_to_install";
+      version: string;
+      notes: string | null;
+    }
+  | {
+      kind: "installing";
+      version: string;
+    }
+  | {
+      kind: "up_to_date";
+      version: string;
+    }
+  | {
+      kind: "error";
+      message: string;
+    };
 
 export interface AttachmentItem {
   id: string;
@@ -143,6 +171,7 @@ export interface AppSettings {
   auto_check_updates: boolean;
   history_retention_days: number;
   close_to_tray: boolean;
+  theme: ThemeMode;
 }
 
 export interface UpdateCheckResult {

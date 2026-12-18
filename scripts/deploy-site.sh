@@ -42,6 +42,9 @@ for f in index.html styles.css docs.css app.js releases.json icon.png tool-redac
 done
 
 python3 -c "import json; json.load(open('$WEBSITE_DIR/releases.json'))"
+if [[ -f "$WEBSITE_DIR/latest.json" ]]; then
+  python3 -c "import json; json.load(open('$WEBSITE_DIR/latest.json'))"
+fi
 python3 "$ROOT_DIR/scripts/sync-site-version.py" "$WEBSITE_DIR"
 echo "==> Validated website files & releases.json in $WEBSITE_DIR"
 
@@ -94,7 +97,7 @@ server {
         add_header Accept-CH \"Sec-CH-UA-Platform-Version, Sec-CH-UA-Arch, Sec-CH-UA-Bitness\" always;
     }
 
-    location = /releases.json {
+    location ~ ^/(releases|latest)\.json$ {
         add_header Cache-Control \"no-cache\";
     }
 

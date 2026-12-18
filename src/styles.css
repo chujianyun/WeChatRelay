@@ -1,5 +1,6 @@
-:root {
-  color-scheme: light dark;
+:root,
+:root[data-theme="light"] {
+  color-scheme: light;
   /* Magpie-aligned Monochrome Paper & Ink (Light) */
   --bg: #fafafa;
   --bg2: #f1f1f2;
@@ -42,47 +43,46 @@
   --backdrop: rgba(17, 17, 18, 0.34);
 }
 
-@media (prefers-color-scheme: dark) {
-  :root {
-    --bg: #0b0b0c;
-    --bg2: #121214;
-    --panel: #161618;
-    --panel-subtle: #1c1c1f;
-    --panel-elevated: #222226;
-    --hover: #26262b;
-    --border: #26262a;
-    --border-strong: #38383f;
-    --text: #f2f2f3;
-    --text-secondary: #b3b3ba;
-    --muted: #7a7a82;
+:root[data-theme="dark"] {
+  color-scheme: dark;
+  --bg: #0b0b0c;
+  --bg2: #121214;
+  --panel: #161618;
+  --panel-subtle: #1c1c1f;
+  --panel-elevated: #222226;
+  --hover: #26262b;
+  --border: #26262a;
+  --border-strong: #38383f;
+  --text: #f2f2f3;
+  --text-secondary: #b3b3ba;
+  --muted: #7a7a82;
 
-    --btn-primary-bg: #f2f2f3;
-    --btn-primary-fg: #0b0b0c;
-    --btn-primary-hover: #d8d8dc;
-    --accent: #f2f2f3;
-    --accent-dark: #d8d8dc;
-    --accent-soft: #1f1f23;
-    --accent-border: #38383f;
-    --accent-text: #f2f2f3;
+  --btn-primary-bg: #f2f2f3;
+  --btn-primary-fg: #0b0b0c;
+  --btn-primary-hover: #d8d8dc;
+  --accent: #f2f2f3;
+  --accent-dark: #d8d8dc;
+  --accent-soft: #1f1f23;
+  --accent-border: #38383f;
+  --accent-text: #f2f2f3;
 
-    --ok: #4ade80;
-    --ok-soft: rgba(74, 222, 128, 0.14);
-    --ok-border: rgba(74, 222, 128, 0.32);
+  --ok: #4ade80;
+  --ok-soft: rgba(74, 222, 128, 0.14);
+  --ok-border: rgba(74, 222, 128, 0.32);
 
-    --amber-soft: rgba(245, 158, 11, 0.16);
-    --amber-border: rgba(245, 158, 11, 0.34);
-    --amber-text: #fbbf24;
+  --amber-soft: rgba(245, 158, 11, 0.16);
+  --amber-border: rgba(245, 158, 11, 0.34);
+  --amber-text: #fbbf24;
 
-    --danger: #f87171;
-    --danger-soft: rgba(239, 68, 68, 0.14);
-    --danger-border: rgba(239, 68, 68, 0.34);
-    --danger-text: #fca5a5;
+  --danger: #f87171;
+  --danger-soft: rgba(239, 68, 68, 0.14);
+  --danger-border: rgba(239, 68, 68, 0.34);
+  --danger-text: #fca5a5;
 
-    --code-bg: rgba(255, 255, 255, 0.08);
-    --shadow-menu: 0 10px 28px rgba(0, 0, 0, 0.48);
-    --shadow-modal: 0 22px 60px rgba(0, 0, 0, 0.6);
-    --backdrop: rgba(0, 0, 0, 0.6);
-  }
+  --code-bg: rgba(255, 255, 255, 0.08);
+  --shadow-menu: 0 10px 28px rgba(0, 0, 0, 0.48);
+  --shadow-modal: 0 22px 60px rgba(0, 0, 0, 0.6);
+  --backdrop: rgba(0, 0, 0, 0.6);
 }
 
 * {
@@ -409,16 +409,78 @@ code {
 }
 
 .update-banner {
-  background: var(--amber-soft);
-  color: var(--amber-text);
-  padding: 7px 14px;
+  background: var(--panel-subtle);
+  color: var(--text);
+  padding: 8px 14px;
   font-size: 12px;
-  border-bottom: 1px solid var(--amber-border);
+  border-bottom: 1px solid var(--border);
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.update-banner.is-ready {
+  background: var(--ok-soft);
+  border-bottom-color: var(--ok-border);
+}
+
+.update-banner.is-error {
+  background: var(--danger-soft);
+  color: var(--danger-text);
+  border-bottom-color: var(--danger-border);
+}
+
+.update-banner-row {
   display: flex;
   justify-content: space-between;
   align-items: center;
   gap: 10px;
   flex-wrap: wrap;
+}
+
+.update-progress-track {
+  width: 100%;
+  height: 4px;
+  border-radius: 999px;
+  background: var(--border);
+  overflow: hidden;
+}
+
+.update-progress-fill {
+  height: 100%;
+  background: var(--btn-primary-bg);
+  transition: width 0.14s linear;
+}
+
+.update-card {
+  background: var(--panel-subtle);
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  padding: 10px 11px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.update-card.is-ready {
+  background: var(--ok-soft);
+  border-color: var(--ok-border);
+}
+
+.update-card.is-error {
+  background: var(--danger-soft);
+  border-color: var(--danger-border);
+}
+
+.btn-ok {
+  background: var(--ok-soft);
+  border-color: var(--ok-border);
+  color: var(--ok);
+}
+
+.btn-ok:hover:not(:disabled) {
+  background: var(--ok-soft);
+  border-color: var(--ok);
 }
 
 .error-banner {

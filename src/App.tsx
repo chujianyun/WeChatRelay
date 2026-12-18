@@ -15,6 +15,7 @@ import {
   FolderOpen,
   HelpCircle,
   Layers,
+  Moon,
   MoreHorizontal,
   Pencil,
   Plus,
@@ -23,6 +24,7 @@ import {
   Settings,
   Shield,
   Sparkles,
+  Sun,
   Terminal,
   Trash2,
   Upload,
@@ -45,7 +47,8 @@ import type {
   SkillInstallReport,
   SkillStatusReport,
   SkillUninstallReport,
-  UpdateCheckResult,
+  ThemeMode,
+  UpdateStatus,
 } from "./types";
 import { FeedbackModal } from "./FeedbackModal";
 import pkgJson from "../package.json";
@@ -117,6 +120,29 @@ function formatRelativeSeconds(sec: number): string {
   return `${mins} 分钟前`;
 }
 
+function formatBytesMb(bytes: number): string {
+  return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
+}
+
+function resolveTheme(mode: ThemeMode): "light" | "dark" {
+  if (mode === "light" || mode === "dark") return mode;
+  return window.matchMedia("(prefers-color-scheme: dark)").matches ? "dark" : "light";
+}
+
+function applyDomTheme(mode: ThemeMode): "light" | "dark" {
+  const resolved = resolveTheme(mode);
+  document.documentElement.dataset.theme = resolved;
+  document.documentElement.style.colorScheme = resolved;
+  try {
+    localStorage.setItem("wr-theme", mode);
+  } catch {
+    // ignore
+  }
+  return resolved;
+}
+
+const RELEASES_PAGE_URL = "https://relay.wumingai.xyz/releases/";
+
 export default function App() {
   const [batches, setBatches] = useState<BatchSummary[]>([]);
   const [activeBatch, setActiveBatch] = useState<ChatBatch | null>(null);
@@ -158,11 +184,25 @@ export default function App() {
   const [ocrRunning, setOcrRunning] = useState(false);
   const [ocrProgress, setOcrProgress] = useState<OcrProgressPayload | null>(null);
 
+  // Theme & in-app auto-updater
+  const [themeMode, setThemeMode] = useState<ThemeMode>(() => {
+    try {
+      const saved = localStorage.getItem("wr-theme");
+      if (saved === "light" || saved === "dark" || saved === "system") return saved;
+    } catch {
+      // ignore
+    }
+    return "system";
+  });
+  const [resolvedTheme, setResolvedTheme] = useState<"light" | "dark">(() =>
+    resolveTheme(themeMode)
+  );
+  const [updateStatus, setUpdateStatus] = useState<UpdateStatus>({ kind: "idle" });
+  const [updateBannerDismissed, setUpdateBannerDismissed] = useState(false);
+  const [installingUpdate, setInstallingUpdate] = useState(false);
+
   // UI flags & modals
   const [copiedFlag, setCopiedFlag] = useState(false);
-  const [updateInfo, setUpdateInfo] = useState<UpdateCheckResult | null>(null);
-  const [updateBannerDismissed, setUpdateBannerDismissed] = useState(false);
-  const [checkingUpdate, setCheckingUpdate] = useState(false);
   const [feedbackOpen, setFeedbackOpen] = useState(false);
   const [inboxErrors, setInboxErrors] = useState<InboxImportError[]>([]);
   const [redactionExpanded, setRedactionExpanded] = useState(false);
@@ -246,17 +286,58 @@ export default function App() {
     [settings?.default_format]
   );
 
+  // Sync DOM theme & listen to OS theme changes when in "system" mode
+  useEffect(() => {
+    setResolvedTheme(applyDomTheme(themeMode));
+    if (themeMode !== "system") return;
+    const mq = window.matchMedia("(prefers-color-scheme: dark)");
+    const onChange = () => setResolvedTheme(applyDomTheme("system"));
+    mq.addEventListener("change", onChange);
+    return () => mq.removeEventListener("change", onChange);
+  }, [themeMode]);
+
+  const handleSetTheme = useCallback(
+    async (next: ThemeMode) => {
+      setThemeMode(next);
+      const resolved = applyDomTheme(next);
+      setResolvedTheme(resolved);
+      try {
+        await invoke("set_window_theme", { theme: next });
+        setSettings((prev) => (prev ? { ...prev, theme: next } : prev));
+        const label =
+          next === "system"
+            ? `跟随系统（当前${resolved === "dark" ? "深色" : "浅色"}）`
+            : next === "dark"
+              ? "深色模式"
+              : "浅色模式";
+        setStatusMsg(`外观主题已切换为：${label}`);
+      } catch (e) {
+        setStatusMsg(`切换主题失败：${String(e)}`);
+      }
+    },
+    []
+  );
+
+  const handleToggleLightDark = useCallback(() => {
+    const next: ThemeMode = resolvedTheme === "dark" ? "light" : "dark";
+    void handleSetTheme(next);
+  }, [handleSetTheme, resolvedTheme]);
+
   useEffect(() => {
     void invoke<AppSettings>("get_settings").then((s) => {
       setSettings(s);
       setFormat(s.default_format);
+      if (s.theme) {
+        setThemeMode(s.theme);
+        setResolvedTheme(applyDomTheme(s.theme));
+      }
     });
     void refreshList();
     void refreshCliAndSkillStatus();
-    void invoke<UpdateCheckResult>("check_update")
-      .then((res) => {
-        setUpdateInfo(res);
-        if (res.has_update) {
+    void invoke<UpdateStatus>("get_update_status")
+      .then((st) => {
+        setUpdateStatus(st);
+        if (st.kind === "ready_to_install" || st.kind === "downloading") {
           setUpdateBannerDismissed(false);
         }
       })
@@ -275,9 +356,14 @@ export default function App() {
       setInboxErrors((prev) => [event.payload, ...prev].slice(0, 5));
     });
 
-    const unlistenUpdate = listen<UpdateCheckResult>("update-available", (event) => {
-      setUpdateInfo(event.payload);
-      if (event.payload.has_update) {
+    const unlistenUpdateStatus = listen<UpdateStatus>("app-update-status", (event) => {
+      const st = event.payload;
+      setUpdateStatus(st);
+      if (
+        st.kind === "downloading" ||
+        st.kind === "ready_to_install" ||
+        st.kind === "installing"
+      ) {
         setUpdateBannerDismissed(false);
       }
     });
@@ -357,7 +443,7 @@ export default function App() {
     return () => {
       void unlistenImport.then((fn) => fn());
       void unlistenInboxErr.then((fn) => fn());
-      void unlistenUpdate.then((fn) => fn());
+      void unlistenUpdateStatus.then((fn) => fn());
       void unlistenOcrProgress.then((fn) => fn());
       void unlistenOcrFinished.then((fn) => fn());
       void unlistenOcrError.then((fn) => fn());
@@ -846,21 +932,36 @@ export default function App() {
   };
 
   const handleCheckUpdate = async () => {
-    setCheckingUpdate(true);
+    setUpdateBannerDismissed(false);
     setStatusMsg("正在检查新版本…");
     try {
-      const res = await invoke<UpdateCheckResult>("check_update");
-      setUpdateInfo(res);
-      if (res.has_update) {
-        setUpdateBannerDismissed(false);
-        setStatusMsg(`发现新版本 v${res.latest_version}（当前 v${res.current_version}）`);
-      } else {
-        setStatusMsg(`当前已是最新版本 v${res.current_version}`);
+      const st = await invoke<UpdateStatus>("check_app_update", {
+        autoDownload: true,
+      });
+      setUpdateStatus(st);
+      if (st.kind === "ready_to_install") {
+        setStatusMsg(`新版本 v${st.version} 已下载并校验就绪，点击「立即重启安装」即可升级`);
+      } else if (st.kind === "up_to_date") {
+        setStatusMsg(`当前已是最新版本 v${st.version}`);
+      } else if (st.kind === "error") {
+        setStatusMsg(`检查更新失败：${st.message}`);
       }
     } catch (e) {
-      setStatusMsg(`检查更新失败：${String(e)}`);
-    } finally {
-      setCheckingUpdate(false);
+      const msg = String(e);
+      setUpdateStatus({ kind: "error", message: msg });
+      setStatusMsg(`检查更新失败：${msg}`);
+    }
+  };
+
+  const handleInstallReadyUpdate = async () => {
+    if (installingUpdate) return;
+    setInstallingUpdate(true);
+    setStatusMsg("正在应用内安装新版本并重启 WeChatRelay…");
+    try {
+      await invoke("install_ready_update");
+    } catch (e) {
+      setInstallingUpdate(false);
+      setStatusMsg(`安装更新失败：${String(e)}`);
     }
   };
 
@@ -997,6 +1098,23 @@ export default function App() {
   const activeRedactionCount =
     activeBatch?.redaction_map.filter((e) => !e.excluded).length ?? 0;
 
+  const downloadPercent =
+    updateStatus.kind === "downloading" &&
+    updateStatus.totalBytes &&
+    updateStatus.totalBytes > 0
+      ? Math.min(
+          100,
+          Math.round((updateStatus.downloadedBytes / updateStatus.totalBytes) * 100)
+        )
+      : null;
+
+  const showUpdateBanner =
+    !updateBannerDismissed &&
+    (updateStatus.kind === "downloading" ||
+      updateStatus.kind === "ready_to_install" ||
+      updateStatus.kind === "installing" ||
+      updateStatus.kind === "error");
+
   const ocrButtonLabel = ocrRunning
     ? ocrProgress && ocrProgress.total > 0
       ? `OCR ${ocrProgress.done}/${ocrProgress.total}…`
@@ -1012,20 +1130,34 @@ export default function App() {
               <span className="brand-dot" />
               WeChatRelay
             </div>
-            {updateInfo?.has_update && (
+            {(updateStatus.kind === "ready_to_install" ||
+              updateStatus.kind === "downloading") && (
               <button
-                className="btn btn-sm btn-primary"
+                className="btn btn-sm btn-ok"
+                disabled={installingUpdate || updateStatus.kind === "downloading"}
                 onClick={() => {
-                  if (updateBannerDismissed) {
-                    setUpdateBannerDismissed(false);
-                  } else {
-                    void handleOpenExternal(updateInfo.download_url);
+                  if (updateStatus.kind === "ready_to_install") {
+                    if (updateBannerDismissed) {
+                      setUpdateBannerDismissed(false);
+                    } else {
+                      void handleInstallReadyUpdate();
+                    }
                   }
                 }}
-                title={`发现新版本 v${updateInfo.latest_version}，点击下载更新`}
+                title={
+                  updateStatus.kind === "ready_to_install"
+                    ? `新版本 v${updateStatus.version} 已下载就绪，点击立即重启安装`
+                    : `正在后台下载 v${updateStatus.version}`
+                }
               >
                 <ArrowUpCircle size={13} />
-                更新
+                {updateStatus.kind === "downloading"
+                  ? downloadPercent !== null
+                    ? `${downloadPercent}%`
+                    : "下载中"
+                  : installingUpdate
+                    ? "安装中…"
+                    : "重启更新"}
               </button>
             )}
           </div>
@@ -1149,6 +1281,16 @@ export default function App() {
               </button>
               <button
                 className="btn btn-icon"
+                onClick={handleToggleLightDark}
+                title={
+                  resolvedTheme === "dark" ? "切换到浅色主题" : "切换到深色主题"
+                }
+                aria-label="切换浅色或深色主题"
+              >
+                {resolvedTheme === "dark" ? <Sun size={14} /> : <Moon size={14} />}
+              </button>
+              <button
+                className="btn btn-icon"
                 onClick={() => {
                   void refreshCliAndSkillStatus();
                   setSettingsOpen(true);
@@ -1169,37 +1311,112 @@ export default function App() {
             </div>
           </div>
 
-          {updateInfo?.has_update && !updateBannerDismissed && (
-            <div className="update-banner">
-              <div style={{ display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
-                <ArrowUpCircle size={15} />
-                <strong>发现新版本 v{updateInfo.latest_version}</strong>
-                <span>
-                  （当前 v{updateInfo.current_version}）
-                  {updateInfo.notes ? ` · ${updateInfo.notes}` : ""}
-                </span>
+          {showUpdateBanner && (
+            <div
+              className={`update-banner ${
+                updateStatus.kind === "ready_to_install" ||
+                updateStatus.kind === "installing"
+                  ? "is-ready"
+                  : updateStatus.kind === "error"
+                    ? "is-error"
+                    : ""
+              }`}
+            >
+              <div className="update-banner-row">
+                <div style={{ display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
+                  <ArrowUpCircle size={15} />
+                  {updateStatus.kind === "downloading" && (
+                    <>
+                      <strong className="nums">
+                        正在应用内下载 v{updateStatus.version}
+                        {downloadPercent !== null ? ` · ${downloadPercent}%` : "…"}
+                      </strong>
+                      <span className="nums" style={{ color: "var(--muted)" }}>
+                        {formatBytesMb(updateStatus.downloadedBytes)}
+                        {updateStatus.totalBytes
+                          ? ` / ${formatBytesMb(updateStatus.totalBytes)}`
+                          : ""}
+                        （不打开浏览器）
+                      </span>
+                    </>
+                  )}
+                  {updateStatus.kind === "ready_to_install" && (
+                    <>
+                      <strong>发现新版本 v{updateStatus.version} 并已下载就绪</strong>
+                      <span style={{ color: "var(--text-secondary)" }}>
+                        已完成签名校验，点击即可自动替换安装并重启
+                      </span>
+                    </>
+                  )}
+                  {updateStatus.kind === "installing" && (
+                    <strong>正在自动替换安装 v{updateStatus.version} 并重启…</strong>
+                  )}
+                  {updateStatus.kind === "error" && (
+                    <>
+                      <strong>自动更新失败</strong>
+                      <span>{updateStatus.message}</span>
+                    </>
+                  )}
+                </div>
+
+                <div style={{ display: "flex", alignItems: "center", gap: 6 }}>
+                  {updateStatus.kind === "ready_to_install" && (
+                    <>
+                      <button
+                        className="btn btn-primary btn-sm"
+                        disabled={installingUpdate}
+                        onClick={() => void handleInstallReadyUpdate()}
+                      >
+                        {installingUpdate ? "正在重启安装…" : "立即重启安装"}
+                      </button>
+                      <button
+                        className="btn btn-sm"
+                        onClick={() =>
+                          void handleOpenExternal(
+                            `${RELEASES_PAGE_URL}#v${updateStatus.version}`
+                          )
+                        }
+                      >
+                        更新日志 ↗
+                      </button>
+                    </>
+                  )}
+                  {updateStatus.kind === "error" && (
+                    <>
+                      <button
+                        className="btn btn-primary btn-sm"
+                        onClick={() => void handleCheckUpdate()}
+                      >
+                        重试自动更新
+                      </button>
+                      <button
+                        className="btn btn-sm"
+                        onClick={() => void handleOpenExternal(RELEASES_PAGE_URL)}
+                      >
+                        官网手动下载 ↗
+                      </button>
+                    </>
+                  )}
+                  {updateStatus.kind !== "installing" && (
+                    <button
+                      className="btn btn-icon btn-sm"
+                      onClick={() => setUpdateBannerDismissed(true)}
+                      title="稍后提醒"
+                    >
+                      <X size={13} />
+                    </button>
+                  )}
+                </div>
               </div>
-              <div style={{ display: "flex", alignItems: "center", gap: 6 }}>
-                <button
-                  className="btn btn-primary btn-sm"
-                  onClick={() => void handleOpenExternal(updateInfo.download_url)}
-                >
-                  立即下载更新
-                </button>
-                <button
-                  className="btn btn-sm"
-                  onClick={() => void handleOpenExternal(updateInfo.release_url)}
-                >
-                  更新日志
-                </button>
-                <button
-                  className="btn btn-icon btn-sm"
-                  onClick={() => setUpdateBannerDismissed(true)}
-                  title="稍后提醒"
-                >
-                  <X size={13} />
-                </button>
-              </div>
+
+              {updateStatus.kind === "downloading" && (
+                <div className="update-progress-track">
+                  <div
+                    className="update-progress-fill"
+                    style={{ width: `${downloadPercent ?? 15}%` }}
+                  />
+                </div>
+              )}
             </div>
           )}
 
@@ -1741,6 +1958,41 @@ export default function App() {
             </div>
 
             <div className="settings-body">
+              {/* 0. Appearance Theme (System / Light / Dark) */}
+              <div className="settings-item">
+                <div className="settings-row">
+                  <div>
+                    <div className="settings-label">外观主题</div>
+                    <div className="settings-desc">
+                      支持浅色、深色或跟随系统，并同步原生窗口标题栏外观。
+                    </div>
+                  </div>
+                </div>
+                <div
+                  className="segmented"
+                  role="group"
+                  aria-label="外观主题"
+                  style={{ alignSelf: "flex-start" }}
+                >
+                  {(
+                    [
+                      ["system", "跟随系统"],
+                      ["light", "浅色"],
+                      ["dark", "深色"],
+                    ] as [ThemeMode, string][]
+                  ).map(([val, label]) => (
+                    <button
+                      key={val}
+                      type="button"
+                      className={`seg-btn ${themeMode === val ? "active" : ""}`}
+                      onClick={() => void handleSetTheme(val)}
+                    >
+                      {label}
+                    </button>
+                  ))}
+                </div>
+              </div>
+
               {/* 1. auto_copy_markdown (moved here from topbar) */}
               <div className="settings-item">
                 <label className="settings-row">
@@ -2052,38 +2304,100 @@ export default function App() {
                 </div>
               </div>
 
-              {/* 9. Software update */}
+              {/* 9. Software update (in-app download + signature check + auto install) */}
               <div className="settings-item">
-                <div className="settings-row">
-                  <div>
-                    <div className="settings-label">软件更新</div>
-                    <div className="settings-desc">
-                      {updateInfo?.has_update
-                        ? `发现新版本 v${updateInfo.latest_version}（当前 v${updateInfo.current_version}）`
-                        : updateInfo
-                          ? `当前已是最新版本 v${updateInfo.current_version}`
-                          : "启动时会自动在后台检查新版本。"}
-                    </div>
+                <div className="settings-label">软件更新（应用内自动安装）</div>
+                <div
+                  className={`update-card ${
+                    updateStatus.kind === "ready_to_install" ||
+                    updateStatus.kind === "installing"
+                      ? "is-ready"
+                      : updateStatus.kind === "error"
+                        ? "is-error"
+                        : ""
+                  }`}
+                >
+                  <div className="settings-desc" style={{ color: "var(--text)" }}>
+                    {updateStatus.kind === "checking" && "正在检查新版本…"}
+                    {updateStatus.kind === "downloading" && (
+                      <span className="nums">
+                        正在应用内下载 v{updateStatus.version}
+                        {downloadPercent !== null ? `（${downloadPercent}%）` : "…"} ·{" "}
+                        {formatBytesMb(updateStatus.downloadedBytes)}
+                        {updateStatus.totalBytes
+                          ? ` / ${formatBytesMb(updateStatus.totalBytes)}`
+                          : ""}
+                      </span>
+                    )}
+                    {updateStatus.kind === "ready_to_install" &&
+                      `新版本 v${updateStatus.version} 已下载并校验就绪（当前 v${pkgJson.version}）`}
+                    {updateStatus.kind === "installing" &&
+                      `正在自动安装 v${updateStatus.version} 并重启…`}
+                    {updateStatus.kind === "up_to_date" &&
+                      `当前已是最新版本 v${updateStatus.version}`}
+                    {updateStatus.kind === "error" &&
+                      `自动更新失败：${updateStatus.message}`}
+                    {updateStatus.kind === "idle" &&
+                      `当前版本 v${pkgJson.version} · 启动时会自动检查并在应用内静默下载新版本`}
                   </div>
-                  <button
-                    type="button"
-                    className={`btn btn-sm ${updateInfo?.has_update ? "btn-primary" : ""}`}
-                    disabled={checkingUpdate}
-                    onClick={() => {
-                      if (updateInfo?.has_update) {
-                        void handleOpenExternal(updateInfo.download_url);
-                      } else {
-                        void handleCheckUpdate();
-                      }
-                    }}
-                  >
-                    <ArrowUpCircle size={12} />
-                    {checkingUpdate
-                      ? "检查中…"
-                      : updateInfo?.has_update
-                        ? `下载 v${updateInfo.latest_version}`
-                        : "检查更新"}
-                  </button>
+
+                  {updateStatus.kind === "downloading" && (
+                    <div className="update-progress-track">
+                      <div
+                        className="update-progress-fill"
+                        style={{ width: `${downloadPercent ?? 15}%` }}
+                      />
+                    </div>
+                  )}
+
+                  <div style={{ display: "flex", gap: 6, flexWrap: "wrap" }}>
+                    {updateStatus.kind === "ready_to_install" ? (
+                      <>
+                        <button
+                          type="button"
+                          className="btn btn-sm btn-primary"
+                          disabled={installingUpdate}
+                          onClick={() => void handleInstallReadyUpdate()}
+                        >
+                          <ArrowUpCircle size={12} />
+                          {installingUpdate
+                            ? "正在安装重启…"
+                            : `立即重启安装 v${updateStatus.version}`}
+                        </button>
+                        <button
+                          type="button"
+                          className="btn btn-sm"
+                          onClick={() =>
+                            void handleOpenExternal(
+                              `${RELEASES_PAGE_URL}#v${updateStatus.version}`
+                            )
+                          }
+                        >
+                          发行说明 ↗
+                        </button>
+                      </>
+                    ) : (
+                      <button
+                        type="button"
+                        className="btn btn-sm"
+                        disabled={
+                          updateStatus.kind === "checking" ||
+                          updateStatus.kind === "downloading" ||
+                          updateStatus.kind === "installing"
+                        }
+                        onClick={() => void handleCheckUpdate()}
+                      >
+                        <ArrowUpCircle size={12} />
+                        {updateStatus.kind === "checking"
+                          ? "检查中…"
+                          : updateStatus.kind === "downloading"
+                            ? "下载中…"
+                            : updateStatus.kind === "error"
+                              ? "重试自动更新"
+                              : "检查更新"}
+                      </button>
+                    )}
+                  </div>
                 </div>
               </div>
             </div>

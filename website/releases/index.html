@@ -120,11 +120,38 @@
       </header>
 
       <div class="release-list">
-        <article class="release-entry is-latest" id="v0.2.0">
+        <article class="release-entry is-latest" id="v0.2.1">
+          <div class="release-top">
+            <div class="release-ver-wrap">
+              <h2 class="release-ver" translate="no">v0.2.1</h2>
+              <span class="release-tag-latest">最新版本</span>
+            </div>
+            <span class="release-date">2026-12-18</span>
+          </div>
+          <p class="release-summary">
+            支持浅色 / 深色 / 跟随系统三态无闪屏主题切换（联动原生窗口标题栏），并全面接入应用内免浏览器自动下载、签名校验与一键重启安装更新。
+          </p>
+          <ul class="release-bullets">
+            <li><strong>亮色 / 暗色 / 跟随系统主题切换</strong>：顶栏右上角新增一键切换按钮，设置抽屉支持三态分段选择；首屏绘制前同步注入零闪屏，并同步 macOS / Windows 原生窗口标题栏外观。</li>
+            <li><strong>应用内自动下载与一键重启安装</strong>：接入 Tauri Updater 与 minisign 签名校验，通过阿里云 OSS 高速通道在应用内显示实时下载进度，下载校验完毕点击「立即重启安装」即可自动替换并重启，全程无需跳浏览器（macOS 更新包完整保留 ShareExtension、Vision OCR 与 CLI）。</li>
+          </ul>
+          <div class="release-links">
+            <a class="btn btn-primary btn-sm" href="../#downloads">前往下载</a>
+            <a
+              class="btn btn-sm"
+              href="https://github.com/chujianyun/WeChatRelay/releases/tag/v0.2.1"
+              target="_blank"
+              rel="noopener noreferrer"
+            >
+              在 GitHub 查看 v0.2.1 →
+            </a>
+          </div>
+        </article>
+
+        <article class="release-entry" id="v0.2.0">
           <div class="release-top">
             <div class="release-ver-wrap">
               <h2 class="release-ver" translate="no">v0.2.0</h2>
-              <span class="release-tag-latest">最新版本</span>
             </div>
             <span class="release-date">2026-12-18</span>
           </div>

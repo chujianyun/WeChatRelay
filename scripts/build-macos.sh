@@ -54,6 +54,19 @@ build_one() {
     hdiutil create -volname "WeChatRelay" -srcfolder "$stage_dir" -ov -format UDZO \
       "$dmg_dir/WeChatRelay_${app_ver}_${dmg_arch}.dmg" >/dev/null
     rm -rf "$stage_dir"
+
+    # Build post-embed updater archive (.app.tar.gz) so ShareExtension, Vision OCR & CLI are preserved on auto-update
+    local updater_dir="target/${rust_target}/release/bundle/updater"
+    mkdir -p "$updater_dir"
+    local tar_path="$updater_dir/WeChatRelay_${app_ver}_macos-${arch}.app.tar.gz"
+    COPYFILE_DISABLE=1 tar -czf "$tar_path" -C "target/${rust_target}/release/bundle/macos" "WeChatRelay.app"
+    local key_path="${TAURI_SIGNING_PRIVATE_KEY_PATH:-$HOME/.config/wechat-relay/updater.key}"
+    if [[ -f "$key_path" ]]; then
+      pnpm tauri signer sign -f "$key_path" -p "${TAURI_SIGNING_PRIVATE_KEY_PASSWORD:-}" --app-version "$app_ver" "$tar_path"
+      echo "[WeChatRelay] Signed updater archive: ${tar_path}.sig"
+    else
+      echo "[WeChatRelay] Skipping updater signature (key not found at $key_path)"
+    fi
   fi
 }
 
