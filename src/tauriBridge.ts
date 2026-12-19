@@ -10,6 +10,8 @@ import type {
   ImportOutcome,
   MergeOutcome,
   OutputFormat,
+  RelayEffectPayload,
+  RelayFeedbackEffect,
   RestoreResult,
   SkillStatusReport,
   UpdateStatus,
@@ -231,6 +233,8 @@ function getMockState() {
       history_retention_days: 30,
       close_to_tray: true,
       theme: "light",
+      relay_feedback_effect: "quantum_portal",
+      relay_feedback_sound: true,
     },
     batches: emptyMode ? [] : [b1, b2, b3],
   };
@@ -519,6 +523,39 @@ async function mockInvoke<T>(cmd: string, args: Record<string, unknown> = {}): P
     }
     case "get_update_status":
       return { kind: "idle" } as UpdateStatus as T;
+    case "preview_relay_effect": {
+      const b = st.batches[0];
+      const chosenEffect =
+        (args.effect as RelayFeedbackEffect | undefined) ?? st.settings.relay_feedback_effect;
+      const chosenSound =
+        (args.sound as boolean | undefined) ?? st.settings.relay_feedback_sound;
+      const msgCount = b ? b.messages.filter((m) => m.selected).length || b.messages.length : 18;
+      const redCount = b ? b.redaction_map.filter((e) => !e.excluded).length : 5;
+      const payload: RelayEffectPayload = {
+        id: Date.now() + Math.floor(Math.random() * 1000),
+        effect: chosenEffect,
+        sound: chosenSound,
+        message_count: msgCount,
+        estimated_tokens: b ? Math.max(120, b.messages.length * 155) : 1240,
+        redacted: b ? b.redacted : true,
+        redacted_count: b && b.redacted ? redCount : 0,
+        title: b ? b.title : "示例预览 · 客户沟通群",
+        summary_line:
+          b && b.redacted
+            ? `已脱敏 ${redCount} 处 · 约 ${Math.max(120, b.messages.length * 155)} tokens`
+            : `已整理 ${msgCount} 条 · 可直接 ⌘V`,
+        is_preview: true,
+      };
+      if (typeof window !== "undefined") {
+        window.dispatchEvent(new CustomEvent("wr-preview-relay-effect", { detail: payload }));
+      }
+      return undefined as T;
+    }
+    case "take_pending_relay_effect":
+      return null as T;
+    case "hide_relay_effect_overlay":
+    case "open_workbench_from_overlay":
+      return undefined as T;
     case "pick_import_files":
       return [] as T;
     default:

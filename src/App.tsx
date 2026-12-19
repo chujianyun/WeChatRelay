@@ -45,6 +45,7 @@ import type {
   OcrProgressPayload,
   OutputFormat,
   RedactionEntry,
+  RelayFeedbackEffect,
   RestoreResult,
   SkillInstallReport,
   SkillStatusReport,
@@ -54,6 +55,7 @@ import type {
 } from "./types";
 import { FeedbackModal } from "./FeedbackModal";
 import { PreviewPane, type PreviewMode } from "./components/PreviewPane";
+import { RelayEffectOverlay } from "./components/RelayEffectOverlay";
 import { invokeCmd, listenDragDrop, listenEvent } from "./tauriBridge";
 import {
   formatBatchTime,
@@ -95,6 +97,40 @@ interface ToastItem {
   actionLabel?: string;
   onAction?: () => void;
 }
+
+const RELAY_EFFECT_OPTIONS: {
+  id: RelayFeedbackEffect;
+  icon: string;
+  label: string;
+  badge?: string;
+  desc: string;
+}[] = [
+  {
+    id: "quantum_portal",
+    icon: "🌀",
+    label: "量子传送门",
+    badge: "默认",
+    desc: "卡片吸入漩涡压缩成晶体",
+  },
+  {
+    id: "dynamic_island",
+    icon: "🏝️",
+    label: "顶部灵动岛胶囊",
+    desc: "顶部展开，悬停暂停 + 打开工作台",
+  },
+  {
+    id: "paper_plane",
+    icon: "✈️",
+    label: "纸飞机接力发射",
+    desc: "弧线飞向菜单栏 + 光轨拖尾 + 弹跳",
+  },
+  {
+    id: "none",
+    icon: "🫧",
+    label: "关闭特效",
+    desc: "仅使用极简原版提示弹窗",
+  },
+];
 
 function formatRelativeSeconds(sec: number): string {
   if (sec < 60) return `${Math.max(1, Math.round(sec))} 秒前`;
@@ -3163,6 +3199,89 @@ export default function App() {
                 </label>
               </div>
 
+              {/* Group 1.5: Relay Feedback Effect */}
+              <div className="settings-group">
+                <div className="fx-picker-header">
+                  <div className="settings-group-title" style={{ marginBottom: 0 }}>
+                    转发反馈特效
+                  </div>
+                  <button
+                    type="button"
+                    className="btn btn-sm"
+                    disabled={(settings.relay_feedback_effect ?? "quantum_portal") === "none"}
+                    onClick={() => {
+                      const effect = settings.relay_feedback_effect ?? "quantum_portal";
+                      if (effect === "none") return;
+                      void invokeCmd("preview_relay_effect", {
+                        effect,
+                        sound: settings.relay_feedback_sound ?? true,
+                      }).catch((e) => pushToast(`试播失败：${String(e)}`, "err"));
+                    }}
+                  >
+                    试播当前特效
+                  </button>
+                </div>
+
+                <div className="settings-item" style={{ paddingTop: 4 }}>
+                  <div className="fx-picker-grid" role="radiogroup" aria-label="转发反馈特效">
+                    {RELAY_EFFECT_OPTIONS.map((opt) => {
+                      const currentEffect = settings.relay_feedback_effect ?? "quantum_portal";
+                      const active = currentEffect === opt.id;
+                      return (
+                        <button
+                          key={opt.id}
+                          type="button"
+                          role="radio"
+                          aria-checked={active}
+                          data-effect={opt.id}
+                          className={`fx-option-card ${active ? "active" : ""}`}
+                          onClick={() => {
+                            void updateSettings(
+                              { relay_feedback_effect: opt.id },
+                              `转发反馈特效已切换为：${opt.label}`
+                            );
+                            if (opt.id !== "none") {
+                              void invokeCmd("preview_relay_effect", {
+                                effect: opt.id,
+                                sound: settings.relay_feedback_sound ?? true,
+                              }).catch(() => {});
+                            }
+                          }}
+                        >
+                          <div className="fx-option-top">
+                            <span className="fx-option-title">
+                              <span aria-hidden="true">{opt.icon}</span>
+                              {opt.label}
+                            </span>
+                            {opt.badge && <span className="fx-option-badge">{opt.badge}</span>}
+                          </div>
+                          <div className="fx-option-desc">{opt.desc}</div>
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+
+                <label className="settings-row">
+                  <div>
+                    <div className="settings-label">轻音效反馈</div>
+                    <div className="settings-desc">
+                      播放转发特效时伴随清脆合成音效（可随时静音）。
+                    </div>
+                  </div>
+                  <span className="wr-switch">
+                    <input
+                      type="checkbox"
+                      checked={settings.relay_feedback_sound ?? true}
+                      onChange={(e) =>
+                        void updateSettings({ relay_feedback_sound: e.target.checked })
+                      }
+                    />
+                    <span className="wr-switch-track" />
+                  </span>
+                </label>
+              </div>
+
               {/* Group 2: Privacy & Redaction */}
               <div className="settings-group">
                 <div className="settings-group-title">隐私与脱敏</div>
@@ -3645,6 +3764,13 @@ export default function App() {
           )
         }
       />
+
+      {!isTauriRuntime && (
+        <RelayEffectOverlay
+          mode="embedded"
+          onOpenWorkbench={() => setSettingsOpen(false)}
+        />
+      )}
     </div>
   );
 }

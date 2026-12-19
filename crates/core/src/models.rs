@@ -147,6 +147,16 @@ pub struct BatchSummary {
     pub estimated_tokens: usize,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
+#[serde(rename_all = "snake_case")]
+pub enum RelayFeedbackEffect {
+    #[default]
+    QuantumPortal,
+    DynamicIsland,
+    PaperPlane,
+    None,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct AppSettings {
     pub auto_copy_markdown: bool,
@@ -165,6 +175,10 @@ pub struct AppSettings {
     pub close_to_tray: bool,
     #[serde(default)]
     pub theme: ThemeMode,
+    #[serde(default)]
+    pub relay_feedback_effect: RelayFeedbackEffect,
+    #[serde(default = "default_true")]
+    pub relay_feedback_sound: bool,
 }
 
 fn default_true() -> bool {
@@ -186,6 +200,8 @@ impl Default for AppSettings {
             history_retention_days: 0,
             close_to_tray: true,
             theme: ThemeMode::System,
+            relay_feedback_effect: RelayFeedbackEffect::QuantumPortal,
+            relay_feedback_sound: true,
         }
     }
 }

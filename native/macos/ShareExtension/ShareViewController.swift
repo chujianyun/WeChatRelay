@@ -4,6 +4,7 @@ import UniformTypeIdentifiers
 
 private struct SharedRelaySettings: Decodable {
     let auto_redact_on_import: Bool?
+    let relay_feedback_effect: String?
 }
 
 @MainActor
@@ -106,14 +107,14 @@ final class ShareViewController: NSViewController {
         !NSRunningApplication.runningApplications(withBundleIdentifier: mainBundleId).isEmpty
     }
 
-    private func isAutoRedactEnabled() -> Bool {
-        guard let root = try? sharedRelayRootDirectory() else { return false }
+    private func loadSharedSettings() -> SharedRelaySettings? {
+        guard let root = try? sharedRelayRootDirectory() else { return nil }
         let settingsURL = root.appendingPathComponent("settings.json")
         guard let data = try? Data(contentsOf: settingsURL),
               let decoded = try? JSONDecoder().decode(SharedRelaySettings.self, from: data) else {
-            return false
+            return nil
         }
-        return decoded.auto_redact_on_import ?? false
+        return decoded
     }
 
     private func handleIncomingItems() async {
@@ -151,11 +152,22 @@ final class ShareViewController: NSViewController {
             }
 
             let mainRunning = isMainAppRunning()
-            let autoRedact = isAutoRedactEnabled()
+            let sharedSettings = loadSharedSettings()
+            let autoRedact = sharedSettings?.auto_redact_on_import ?? false
 
             // When main app is running OR auto_redact_on_import is enabled,
             // never overwrite clipboard with unredacted text and avoid redundant SharedExports extraction.
             if mainRunning || autoRedact {
+                let effect = sharedSettings?.relay_feedback_effect ?? "quantum_portal"
+                if mainRunning && effect != "none" {
+                    showFastHandoff()
+                    autoDismissTask = Task { [weak self] in
+                        try? await Task.sleep(nanoseconds: 120_000_000)
+                        guard !Task.isCancelled else { return }
+                        self?.closeExtension()
+                    }
+                    return
+                }
                 showHandedOffToWorkbench(mainRunning: mainRunning, autoRedact: autoRedact)
                 if mainRunning {
                     autoDismissTask = Task { [weak self] in
@@ -209,6 +221,18 @@ final class ShareViewController: NSViewController {
         } catch {
             showFailure(error.localizedDescription)
         }
+    }
+
+    private func showFastHandoff() {
+        iconView.image = NSImage(
+            systemSymbolName: "paperplane.fill",
+            accessibilityDescription: "已交给 WeChatRelay 处理"
+        )
+        iconView.contentTintColor = .systemGreen
+        titleLabel.stringValue = "已交给 WeChatRelay 处理…"
+        detailLabel.stringValue = "正在桌面播放转发反馈并写入剪贴板"
+        workbenchButton.isHidden = true
+        closeButton.isHidden = true
     }
 
     private func showHandedOffToWorkbench(mainRunning: Bool, autoRedact: Bool) {
