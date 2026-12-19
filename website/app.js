@@ -398,7 +398,7 @@
 
   // Docs sidebar active section highlight on scroll
   const docNavLinks = [...document.querySelectorAll('.docs-sidebar a[href^="#"]')];
-  if (docNavLinks.length > 0 && "IntersectionObserver" in window) {
+  if (docNavLinks.length > 0) {
     const sections = docNavLinks
       .map((a) => document.querySelector(a.getAttribute("href")))
       .filter(Boolean);
@@ -407,22 +407,42 @@
         a.classList.toggle("active", a.getAttribute("href") === `#${id}`);
       });
     };
-    const observer = new IntersectionObserver(
-      (entries) => {
-        const visible = entries
-          .filter((e) => e.isIntersecting)
-          .sort((a, b) => a.boundingClientRect.top - b.boundingClientRect.top);
-        if (visible.length > 0) setActive(visible[0].target.id);
+    const updateActiveFromScroll = () => {
+      if (sections.length === 0) return;
+      let activeId = sections[0].id;
+      for (const sec of sections) {
+        if (sec.getBoundingClientRect().top <= 140) {
+          activeId = sec.id;
+        } else {
+          break;
+        }
+      }
+      setActive(activeId);
+    };
+    let ticking = false;
+    window.addEventListener(
+      "scroll",
+      () => {
+        if (ticking) return;
+        ticking = true;
+        requestAnimationFrame(() => {
+          ticking = false;
+          updateActiveFromScroll();
+        });
       },
-      { rootMargin: "-84px 0px -65% 0px", threshold: 0 }
+      { passive: true }
     );
-    sections.forEach((sec) => observer.observe(sec));
+    window.addEventListener("hashchange", () => {
+      const id = window.location.hash.replace(/^#/, "");
+      if (id) setActive(id);
+    });
     docNavLinks.forEach((a) => {
       a.addEventListener("click", () => {
         const id = (a.getAttribute("href") || "").replace(/^#/, "");
         if (id) setActive(id);
       });
     });
+    updateActiveFromScroll();
   }
 
   reportVisit();
