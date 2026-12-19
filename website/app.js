@@ -396,5 +396,34 @@
     }
   }
 
+  // Docs sidebar active section highlight on scroll
+  const docNavLinks = [...document.querySelectorAll('.docs-sidebar a[href^="#"]')];
+  if (docNavLinks.length > 0 && "IntersectionObserver" in window) {
+    const sections = docNavLinks
+      .map((a) => document.querySelector(a.getAttribute("href")))
+      .filter(Boolean);
+    const setActive = (id) => {
+      docNavLinks.forEach((a) => {
+        a.classList.toggle("active", a.getAttribute("href") === `#${id}`);
+      });
+    };
+    const observer = new IntersectionObserver(
+      (entries) => {
+        const visible = entries
+          .filter((e) => e.isIntersecting)
+          .sort((a, b) => a.boundingClientRect.top - b.boundingClientRect.top);
+        if (visible.length > 0) setActive(visible[0].target.id);
+      },
+      { rootMargin: "-84px 0px -65% 0px", threshold: 0 }
+    );
+    sections.forEach((sec) => observer.observe(sec));
+    docNavLinks.forEach((a) => {
+      a.addEventListener("click", () => {
+        const id = (a.getAttribute("href") || "").replace(/^#/, "");
+        if (id) setActive(id);
+      });
+    });
+  }
+
   reportVisit();
 })();

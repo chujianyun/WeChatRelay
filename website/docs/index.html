@@ -3,10 +3,10 @@
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-    <title>使用文档 · WeChatRelay</title>
+    <title>使用手册 · WeChatRelay</title>
     <meta
       name="description"
-      content="3 分钟上手 WeChatRelay：安装与微信转发配置、静默自动复制 Markdown、通过 Skill 让智能体直接读取聊天、按需一键脱敏与还原，以及常见问题排查。"
+      content="WeChatRelay v0.3.0 图文使用手册：微信 4.1+ 转发配置、两种发给 AI 的方式、桌面工作台默认预览与源码着色、一键脱敏与白盒浮卡、离线图片 OCR 灯箱、大群清洗与多批合并、主题切换与应用内自动更新。"
     />
     <link rel="canonical" href="https://relay.wumingai.xyz/docs/" />
     <meta name="color-scheme" content="light dark" />
@@ -50,7 +50,7 @@
           <img src="../icon.png" alt="WeChatRelay Logo" width="28" height="28" />
           <span>WeChatRelay</span>
           <span class="brand-sep" aria-hidden="true">|</span>
-          <span class="brand-sub">使用文档</span>
+          <span class="brand-sub">使用手册</span>
         </a>
 
         <div class="nav-links">
@@ -100,22 +100,30 @@
 
     <div class="docs-shell">
       <aside class="docs-sidebar" aria-label="文档目录">
-        <div class="docs-nav-title">使用指南</div>
+        <div class="docs-nav-title">用户手册</div>
         <a href="#quickstart" class="active">1. 3 分钟快速开始</a>
         <a href="#two-ways">2. 两种发给 AI 的方式</a>
-        <a href="#redaction">3. 一键脱敏与回复还原</a>
-        <a href="#ocr-workbench">4. 离线图片 OCR 与工作台</a>
-        <a href="#privacy">5. 隐私安全与合规说明</a>
-        <a href="#troubleshooting">6. 常见问题排查</a>
+        <a href="#workbench">3. 工作台预览与主题</a>
+        <a href="#redaction">4. 一键脱敏与白盒还原</a>
+        <a href="#ocr-lightbox">5. 离线 OCR 与图片灯箱</a>
+        <a href="#merge-filter">6. 大群清洗与多批合并</a>
+        <a href="#settings-updater">7. 设置中心与自动更新</a>
+        <a href="#privacy">8. 隐私安全与合规边界</a>
+        <a href="#troubleshooting">9. 常见问题与快捷键</a>
       </aside>
 
       <main class="docs-content">
         <header class="docs-hero">
-          <p class="eyebrow">WeChatRelay 用户文档</p>
+          <p class="eyebrow">WeChatRelay 用户手册</p>
           <h1>3 分钟上手 WeChatRelay</h1>
           <p>
-            把微信里多选的聊天记录、截图和文件，安静、安全地整理成 AI 最好理解的格式，直接粘贴或让智能体自动读取。
+            把微信里多选的聊天记录、截图和文件，安静、安全地整理成 AI 最好理解的上下文格式，直接粘贴或让智能体自动读取；遇到商业敏感内容时，还能在工作台完成白盒脱敏、离线 OCR 与本机零回吐还原。
           </p>
+          <div class="doc-hero-meta">
+            <span class="doc-pill">适用版本：<strong data-release="version" translate="no">v0.3.0</strong></span>
+            <span class="doc-pill">支持 macOS（Apple Silicon / Intel）与 Windows（x64 / ARM64）</span>
+            <span class="doc-pill">所有截图均可点击放大查看</span>
+          </div>
         </header>
 
         <section id="quickstart" class="doc-section">
@@ -128,8 +136,12 @@
               <div>
                 <h4>下载并安装 WeChatRelay</h4>
                 <p>
-                  前往<a href="../#downloads" style="color: var(--ink); font-weight: 600; text-decoration: underline; text-underline-offset: 3px;">下载区</a>获取对应系统的安装包。macOS 用户请将 <code>WeChatRelay.app</code> 拖入「应用程序」文件夹，并<strong>先双击打开一次</strong>，系统会自动完成共享扩展注册和 Skill 安装。
+                  前往<a href="../#downloads" style="color: var(--ink); font-weight: 600; text-decoration: underline; text-underline-offset: 3px;">下载区</a>获取对应系统的安装包：
                 </p>
+                <ul style="margin-top: 8px; margin-bottom: 0;">
+                  <li><strong>macOS</strong>：将 <code>WeChatRelay.app</code> 拖入「应用程序」文件夹，并<strong>先双击打开一次</strong>，系统会自动完成共享扩展注册与 Agent Skill 安装。</li>
+                  <li><strong>Windows</strong>：运行安装程序完成安装并打开一次；同时会自动注册右键「发送到 → WeChatRelay」，精简版系统即使无系统分享面板也能右键文件、拖入 <code>.zip</code> 或剪贴板导入。</li>
+                </ul>
               </div>
             </div>
 
@@ -142,6 +154,7 @@
                 </p>
                 <figure class="doc-figure">
                   <img
+                    class="zoomable-media"
                     src="https://mingmingruyue-hz.oss-cn-hangzhou.aliyuncs.com/2025/doc-step0-multiselect.png"
                     alt="在微信中多选消息并点击底部合并转发"
                     loading="lazy"
@@ -153,6 +166,7 @@
                 </p>
                 <figure class="doc-figure">
                   <img
+                    class="zoomable-media"
                     src="https://mingmingruyue-hz.oss-cn-hangzhou.aliyuncs.com/2025/doc-step1-other-apps.png"
                     alt="在微信合并转发弹窗中点击其他应用"
                     loading="lazy"
@@ -164,6 +178,7 @@
                 </p>
                 <figure class="doc-figure">
                   <img
+                    class="zoomable-media"
                     src="https://mingmingruyue-hz.oss-cn-hangzhou.aliyuncs.com/2025/doc-step2-choose-relay.png"
                     alt="在选择电脑中的应用里选择 WeChatRelay"
                     loading="lazy"
@@ -178,10 +193,11 @@
               <div style="flex: 1; min-width: 0;">
                 <h4>看到轻提示即完成</h4>
                 <p>
-                  屏幕原地会弹出一个约 3.6 秒自动消失的小卡片，提示「已复制 Markdown 到剪贴板」。此时主界面不会打扰你，聊天内容已经准备就绪；仅在需要脱敏时再点「打开工作台（脱敏）」。
+                  屏幕原地会弹出一个约 3.6 秒自动消失的小卡片，提示「已复制 Markdown 到剪贴板」。此时主界面不会打扰你，聊天内容已经准备就绪；仅在需要进一步筛选或脱敏时，再点击「打开工作台（脱敏）」。
                 </p>
                 <figure class="doc-figure doc-figure-compact">
                   <img
+                    class="zoomable-media"
                     src="https://mingmingruyue-hz.oss-cn-hangzhou.aliyuncs.com/2025/doc-step3-toast.png"
                     alt="WeChatRelay 转发完成轻提示卡片"
                     loading="lazy"
@@ -193,7 +209,7 @@
           </div>
 
           <div class="callout">
-            <strong>小提示：</strong> 即使 WeChatRelay 主程序平时完全关闭没运行，在微信里转发到 WeChatRelay 依然能立刻把 Markdown 写入剪贴板，完全不占后台内存。
+            <strong>小提示：</strong> 即使 WeChatRelay 主程序平时完全关闭没运行，在微信里转发到 WeChatRelay 依然能立刻把 Markdown 写入剪贴板；若希望转发瞬间就自动完成脱敏并静默覆盖剪贴板，可在设置中开启「关闭窗口时隐藏到菜单栏常驻」与「导入时默认自动脱敏」。
           </div>
         </section>
 
@@ -202,10 +218,11 @@
 
           <h3>方式 A：直接 ⌘V / Ctrl+V 粘贴（适合所有网页版与桌面 AI）</h3>
           <p>
-            转发完看到轻提示后，直接切到 ChatGPT、豆包、Kimi、千问、DeepSeek 或任意 AI 智能体软件，按下 <code>⌘V</code>（Windows 为 <code>Ctrl+V</code>）即可。WeChatRelay 已经自动帮你整理成带发言人、时间与本地附件路径的标准 Markdown，支持读图的智能体会自动连同聊天里的截图一起分析：
+            转发完看到轻提示后，直接切到 ChatGPT、豆包、Kimi、千问、DeepSeek 或任意 AI 智能体软件，按下 <span class="doc-kbd">⌘V</span>（Windows 为 <span class="doc-kbd">Ctrl+V</span>）即可。WeChatRelay 已经自动帮你整理成带发言人、时间与本地附件路径的标准 Markdown，支持读图的智能体会自动连同聊天里的截图一起分析：
           </p>
           <figure class="doc-figure">
             <img
+              class="zoomable-media"
               src="https://mingmingruyue-hz.oss-cn-hangzhou.aliyuncs.com/2025/doc-step4-ai-agent.png"
               alt="在 AI 智能体中直接粘贴 WeChatRelay 生成的 Markdown 并自动读取聊天图片"
               loading="lazy"
@@ -215,7 +232,7 @@
 
           <h3>方式 B：通过 Skill 直接对智能体开口（免粘贴）</h3>
           <p>
-            WeChatRelay 首次打开时会自动安装好专属 Skill。在支持 Skill 的 AI 智能体软件里，你可以直接这样吩咐，无需手动粘贴聊天原文：
+            WeChatRelay 首次打开时会自动安装好专属 Skill（覆盖 Claude Code、Codex、Antigravity 等常用工具目录）。在支持 Skill 的 AI 智能体里，你可以直接开口吩咐，无需手动复制粘贴：
           </p>
 
           <div class="doc-prompt-box">
@@ -252,10 +269,44 @@
           </div>
         </section>
 
-        <section id="redaction" class="doc-section">
-          <h2>3. 一键脱敏与回复还原</h2>
+        <section id="workbench" class="doc-section">
+          <h2>3. 桌面工作台：默认预览、源码着色与深浅主题</h2>
           <p>
-            当聊天内容涉及客户姓名、报价金额、手机号、公司全称等商业敏感信息时，可以在 3.6 秒轻提示上点击「<strong>打开工作台（脱敏）</strong>」，或随时从应用列表打开 WeChatRelay。
+            当聊天记录较长、带有截图或涉及商业敏感信息时，打开 WeChatRelay 桌面工作台即可直观清洗和核对上下文。工作台采用经典三栏布局（左侧历史批次、中间消息与附件筛选、右侧 AI 上下文实时预览），左侧支持一键收起，中右分栏可自由拖拽宽度；窗口缩窄至 820px 以下时自动切换为单栏 Tab，小屏分屏零溢出。
+          </p>
+
+          <figure class="doc-figure">
+            <img
+              class="zoomable-media"
+              src="https://mingmingruyue-hz.oss-cn-hangzhou.aliyuncs.com/2025/doc-v030-workbench-preview.png"
+              alt="WeChatRelay v0.3.0 桌面工作台浅色默认预览视图"
+              loading="lazy"
+            />
+            <figcaption>图 6：v0.3.0 桌面工作台（浅色 · 默认「预览」视图）— 清晰呈现结构化对话、黄色脱敏占位符、附件缩略图与底部 Token 估算（点击放大）</figcaption>
+          </figure>
+
+          <ul>
+            <li><strong>默认「预览」视图 + 一键切「源码」</strong>：右栏默认以干净的对话卡片展示最终发给 AI 的内容、图片 OCR 与脱敏高亮；点击右上角「源码」可切换到带轻语法着色的纯文本视图，精确核对实际复制的 Markdown / XML / 纯文本字符。</li>
+            <li><strong>三种输出格式实时估算 Token</strong>：顶部工具栏可在 <strong>MD</strong>、<strong>XML</strong>、<strong>纯文本</strong> 之间一键切换，左下角实时显示预估 Token 数，并且任何勾选或脱敏调整都会同步更新剪贴板。</li>
+            <li><strong>浅色 / 深色 / 跟随系统三态主题</strong>：点击右上角月亮/太阳图标或在设置中切换，窗口与标题栏原生联动，无白屏闪烁。</li>
+            <li><strong>批次重命名与多种导入兜底</strong>：双击顶部批次标题即可行内重命名；除微信转发外，还可点左上角「剪贴板导入」或「文件」导入本地 <code>.zip</code> / <code>.txt</code> / <code>.md</code> / 图片。</li>
+          </ul>
+
+          <figure class="doc-figure">
+            <img
+              class="zoomable-media"
+              src="https://mingmingruyue-hz.oss-cn-hangzhou.aliyuncs.com/2025/doc-v030-workbench-dark-source.png"
+              alt="WeChatRelay v0.3.0 深色主题与源码轻语法着色视图"
+              loading="lazy"
+            />
+            <figcaption>图 7：深色主题 +「源码」轻语法着色视图，夜间使用更柔和，Markdown 标题、引用块与占位符层次分明（点击放大）</figcaption>
+          </figure>
+        </section>
+
+        <section id="redaction" class="doc-section">
+          <h2>4. 一键脱敏、白盒浮卡与零回吐还原</h2>
+          <p>
+            当聊天内容涉及客户姓名、报价金额、手机号、公司全称或内部项目代号时，点击顶部「<strong>一键脱敏</strong>」（快捷键 <span class="doc-kbd">⌘⇧R</span> / <span class="doc-kbd">Ctrl+Shift+R</span>），所有敏感信息均在<strong>本机完成替换</strong>，同时自动用脱敏后的上下文覆盖剪贴板和 Skill 读取源。
           </p>
 
           <table class="doc-table">
@@ -270,11 +321,11 @@
               <tr>
                 <td>发言人与姓名</td>
                 <td><code>[人物A]</code>、<code>[人物B]</code></td>
-                <td>支持</td>
+                <td>支持（编号稳定锁定）</td>
               </tr>
               <tr>
                 <td>手机号 / 邮箱 / 身份证 / 账号</td>
-                <td><code>[手机号1]</code>、<code>[邮箱1]</code></td>
+                <td><code>[手机1]</code>、<code>[邮箱1]</code></td>
                 <td>支持</td>
               </tr>
               <tr>
@@ -287,48 +338,176 @@
                 <td><code>[机构1]</code>、<code>[机构2]</code></td>
                 <td>支持</td>
               </tr>
+              <tr>
+                <td>划词 / 自定义项目代号</td>
+                <td><code>[专词1]</code>（如 <code>代号白泽</code>）</td>
+                <td>支持</td>
+              </tr>
             </tbody>
           </table>
 
+          <figure class="doc-figure">
+            <img
+              class="zoomable-media"
+              src="https://mingmingruyue-hz.oss-cn-hangzhou.aliyuncs.com/2025/doc-v030-whitebox-popover.png"
+              alt="点击脱敏占位符弹出白盒浮卡查看原词并一键排除"
+              loading="lazy"
+            />
+            <figcaption>图 8：白盒直操纵 — 点击任意黄色占位符（如 <code>[机构1]</code>）弹出浮卡，直接核对原词、命中次数并支持一键「排除此脱敏（恢复原文）」（点击放大）</figcaption>
+          </figure>
+
           <ol>
-            <li>在工作台顶部点击「<strong>一键脱敏</strong>」（或在设置中开启「导入时默认自动脱敏」+ 菜单栏常驻），系统会在本地完成替换，并<strong>自动用脱敏后的内容覆盖更新剪贴板</strong>（同时智能体通过 Skill 读到的也会自动变成脱敏版）。</li>
-            <li>等 AI 生成回复或纪要并复制后，在工作台或菜单栏点击「<strong>一键还原剪贴板 (⌘⇧V)</strong>」即可瞬间换回真实信息并写回剪贴板，也可通过 CLI <code>wechat-relay restore latest --to-clipboard</code> 零明文回吐完成还原。</li>
+            <li><strong>点击占位符白盒核对与排除</strong>：对某个被替换的词不确定或不想脱敏时，直接点击右栏任意黄色占位符，浮卡立即展示原词和命中次数，点「排除此脱敏（恢复原文）」即可放行（附带撤销 Toast，误点可一键撤回）；也可展开上方「脱敏映射明细」集中管理。</li>
+            <li><strong>划词快捷脱敏</strong>：遇到内部项目代号（例如图中的「代号白泽」），在中间消息栏或右侧预览栏用鼠标选中该词，点击浮出的「脱敏此词」按钮即可立刻加入自定义脱敏并全批替换。</li>
+            <li><strong>AI 回复零回吐本机还原</strong>：把脱敏内容发给 AI 拿到带占位符的回复草稿后，复制 AI 回复，点击右下角「<strong>一键还原剪贴板 (⌘⇧V)</strong>」（Windows 为 <span class="doc-kbd">Ctrl+Shift+V</span>），即可瞬间换回真实人名、公司与报价并写回剪贴板，也可点「手动粘贴」核对后再复制；命令行用户可执行 <code>wechat-relay restore latest --to-clipboard</code>，明文全程不经过云端模型。</li>
           </ol>
         </section>
 
-        <section id="ocr-workbench" class="doc-section">
-          <h2>4. 离线图片 OCR 与工作台进阶功能</h2>
+        <section id="ocr-lightbox" class="doc-section">
+          <h2>5. 离线图片 OCR 与附件灯箱核对</h2>
+          <p>
+            转发的微信聊天里如果带有报价单截图、排期表或报错截图，WeChatRelay 会先在百毫秒内完成纯文字入库与复制，再于后台异步调用系统原生 OCR 引擎（macOS <strong>Apple Vision</strong> / Windows <strong>WinRT OCR</strong>）离线提取图片文字，<strong>完全免费、不上传任何图片</strong>，且提取出的文字同样会参与自动脱敏。
+          </p>
+
+          <figure class="doc-figure">
+            <img
+              class="zoomable-media"
+              src="https://mingmingruyue-hz.oss-cn-hangzhou.aliyuncs.com/2025/doc-v030-ocr-lightbox.png"
+              alt="WeChatRelay 图片附件与离线 OCR 灯箱核对弹窗"
+              loading="lazy"
+            />
+            <figcaption>图 9：附件灯箱核对 — 点击缩略图或「预览」按钮弹出大图与完整离线 OCR 文本，支持一键复制 OCR、排除隐私图片或定位原文件（点击放大）</figcaption>
+          </figure>
+
           <ul>
-            <li><strong>系统原生离线 OCR</strong>：如果转发的聊天里带有报价单截图或报错截图，在工作台点击「离线图片 OCR」，直接调用 macOS Vision / Windows 原生 OCR 离线识别文字并嵌进 Markdown，完全免费且不上传图片。</li>
-            <li><strong>勾选删减废话</strong>：工作台左侧自动折叠表情、撤回、拍了拍等噪音消息，你也可以手动勾选或取消任意单条，右侧预览和剪贴板实时同步更新。</li>
-            <li><strong>切换输出格式</strong>：支持在 <strong>Markdown</strong>、<strong>XML Context</strong>、<strong>纯文本</strong> 之间一键切换，并实时估算字符与 Token 数量。</li>
-            <li><strong>剪贴板导入兜底</strong>：除了微信转发，也可以点左侧「从剪贴板导入」，对任意复制过来的聊天文本做同样清洗与脱敏。</li>
+            <li><strong>附件缩略图与灯箱核对</strong>：中间栏底部的「附件控制」区直接显示每张图片的缩略图与 <code>OCR 已识别</code> 状态，点击即可在大图灯箱里核对识别文本。</li>
+            <li><strong>精准控制是否发给 AI</strong>：遇到含敏感画面不想发给 AI 的图片，可取消勾选单张图片，或在灯箱里点「排除此图片（不发给 AI）」；右上角还支持一键「全部排除 / 全部选中」，并可点击「定位」在访达/资源管理器中打开原文件。</li>
+            <li><strong>随时手动触发或取消</strong>：顶部工具栏点击「离线 OCR」可对当前批次手动识别或重跑；识别进行中可随时点击取消，不阻塞其他操作。</li>
           </ul>
         </section>
 
+        <section id="merge-filter" class="doc-section">
+          <h2>6. 大群高效清洗与多批正序合并</h2>
+          <p>
+            微信单次合并转发有 100 条消息上限，且大群里经常混杂「收到」、表情包、拍了拍等噪音。WeChatRelay 专门针对长对话和大群场景做了提效设计：
+          </p>
+
+          <figure class="doc-figure">
+            <img
+              class="zoomable-media"
+              src="https://mingmingruyue-hz.oss-cn-hangzhou.aliyuncs.com/2025/doc-v030-multi-merge.png"
+              alt="侧边栏多选正序合并与大群发言人下拉筛选"
+              loading="lazy"
+            />
+            <figcaption>图 10：左侧点击「多选」可批量勾选多批聊天按时间正序合并；中间发言人超过 4 位自动折叠至「+N 更多」下拉（点击放大）</figcaption>
+          </figure>
+
+          <ul>
+            <li><strong>连续转发自动感知 + 侧边栏批量合并</strong>：短时间内分批转发同一对话时，工作台顶部会自动弹出「检测到 N 分钟前有一批微信记录，按时间正序合并」提示条；也可以点左上角「<strong>多选</strong>」手动勾选多条历史记录执行「正序合并」，系统会自动按时间拼接、去除边界重叠消息，并保持原有脱敏编号一致不漂移。</li>
+            <li><strong>大群发言人收纳与关键词搜索</strong>：群里发言人超过 4 位时，多余成员自动收纳进「<code>+N 更多</code>」下拉，界面始终清爽；支持按发言人筛选，也支持在搜索框输入关键词即时过滤本批消息。</li>
+            <li><strong>Shift 连续多选、反选与噪音折叠</strong>：默认自动隐藏表情、拍了拍、简短「收到」等噪音消息（可点「显示噪音」随时找回）；勾选一条消息后按住 <span class="doc-kbd">Shift</span> 再点另一条，即可一次性批量勾选或取消中间连续范围，配合「全选 / 反选」几秒完成大群清洗。</li>
+          </ul>
+        </section>
+
+        <section id="settings-updater" class="doc-section">
+          <h2>7. 设置中心、AI 集成与应用内自动更新</h2>
+          <p>
+            点击工作台右上角齿轮图标（快捷键 <span class="doc-kbd">⌘,</span> / <span class="doc-kbd">Ctrl+,</span>）即可打开设置抽屉，按「常规与外观」「隐私与脱敏」「AI 集成（CLI &amp; Skill）」「存储与更新」四大分区清晰排列：
+          </p>
+
+          <figure class="doc-figure">
+            <img
+              class="zoomable-media"
+              src="https://mingmingruyue-hz.oss-cn-hangzhou.aliyuncs.com/2025/doc-v030-settings.png"
+              alt="WeChatRelay 设置抽屉：外观主题、自动脱敏与自定义敏感词"
+              loading="lazy"
+            />
+            <figcaption>图 11：设置中心（常规与外观、隐私与脱敏）— 三态主题、菜单栏常驻、默认自动脱敏与自定义敏感词（点击放大）</figcaption>
+          </figure>
+
+          <figure class="doc-figure">
+            <img
+              class="zoomable-media"
+              src="https://mingmingruyue-hz.oss-cn-hangzhou.aliyuncs.com/2025/doc-v030-settings-updater.png"
+              alt="WeChatRelay 设置抽屉：Agent Skill 同步、CLI PATH 状态与应用内自动更新"
+              loading="lazy"
+            />
+            <figcaption>图 12：设置中心（AI 集成与更新）— Skill 手改保护同步、CLI 一键安装、历史自动清理与应用内静默自动更新（点击放大）</figcaption>
+          </figure>
+
+          <h3>推荐常开配置</h3>
+          <ul>
+            <li><strong>关闭窗口时隐藏到菜单栏常驻</strong>：保留极轻后台监听微信转发，即使关闭主窗口，转发后也能百毫秒静默脱敏并写入剪贴板；右键菜单栏图标还可直接复制最近 3 条转发或一键还原剪贴板。</li>
+            <li><strong>AI 集成（Skill &amp; CLI）</strong>：查看官方 Skill 写入路径与版本号，支持一键同步或移除（若检测到你手动修改过 Skill 文件，会自动跳过保护不覆盖）；一键将 <code>wechat-relay</code> 命令行工具安装到系统 <code>PATH</code>。</li>
+            <li><strong>应用内自动下载与一键重启升级（v0.2.1+）</strong>：启动时后台静默检查更新，基于 <strong>Tauri Updater + minisign 数字签名校验</strong>直接把安装包下载到应用内，就绪后顶部出现「<strong>立即重启安装</strong>」按钮，点一下即可原地升级重启，<strong>不再跳转浏览器手动下载</strong>。</li>
+          </ul>
+
+          <div class="callout">
+            <strong>从旧版 v0.2.0 升级说明：</strong> 若你本机仍在运行 <code>v0.2.0</code>，由于该旧版本尚未内置应用内更新器，点击更新时会最后一次跳转浏览器下载安装包；覆盖安装到 <code>v0.2.1</code> 及以上版本后，今后每次升级均会在应用内静默下载并一键重启完成。
+          </div>
+        </section>
+
         <section id="privacy" class="doc-section">
-          <h2>5. 隐私安全与合规说明</h2>
+          <h2>8. 隐私安全与合规边界</h2>
           <ul>
             <li><strong>为什么绝不封号</strong>：WeChatRelay 不读取、不解密微信本地数据库，不注入微信进程，100% 通过微信 4.1+ 官方提供的系统分享通道接收你主动勾选转发的内容。</li>
-            <li><strong>聊天只在本机处理</strong>：无需登录账号，所有解析、脱敏与 OCR 均在你本机完成；macOS 分享扩展在系统沙盒中明确禁用了网络访问权限。</li>
-            <li><strong>什么时候会联网</strong>：软件启动时会检查有没有新版本，不会发送聊天内容。只有你主动提交「问题反馈」时，才会把你填写的内容和附带的截图发给开发者；截图里可能有聊天内容，提交前请检查，不想发送可以移除。</li>
-            <li><strong>本地数据位置</strong>：
+            <li><strong>聊天只在本机处理</strong>：无需注册或登录账号，所有解析、脱敏、离线 OCR 与还原均在你本机完成；macOS Share Extension 在系统沙盒中明确禁用了网络访问权限。</li>
+            <li><strong>什么时候会联网</strong>：仅在启动或手动点击检查更新时向 <code>https://relay.wumingai.xyz/latest.json</code> 检查新版本并下载签名更新包，不上传任何聊天数据；此外，只有当你主动提交「问题反馈」时，才会发送你填写的反馈内容与手动勾选的截图（提交前可随时移除截图）。</li>
+            <li><strong>本地数据位置与自动清理</strong>：
               <ul>
                 <li>macOS：<code>~/Library/Application Support/WeChatRelay/</code></li>
                 <li>Windows：<code>%APPDATA%\WeChatRelay\</code></li>
               </ul>
-              你可以随时在工作台删除历史批次，或直接清理该目录。
+              可在「设置 → 存储与更新」中设定历史保留天数（默认 30 天自动清理），或随时一键清空全部本地记录。
             </li>
           </ul>
         </section>
 
         <section id="troubleshooting" class="doc-section">
-          <h2>6. 常见问题排查</h2>
+          <h2>9. 常见问题排查与快捷键参考</h2>
+
+          <h3>常用快捷键</h3>
+          <table class="doc-table">
+            <thead>
+              <tr>
+                <th>功能</th>
+                <th>macOS</th>
+                <th>Windows</th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr>
+                <td>复制当前 AI 上下文到剪贴板</td>
+                <td><span class="doc-kbd">⌘C</span></td>
+                <td><span class="doc-kbd">Ctrl+C</span></td>
+              </tr>
+              <tr>
+                <td>一键切换脱敏 / 原文</td>
+                <td><span class="doc-kbd">⌘⇧R</span></td>
+                <td><span class="doc-kbd">Ctrl+Shift+R</span></td>
+              </tr>
+              <tr>
+                <td>一键还原剪贴板中的 AI 回复</td>
+                <td><span class="doc-kbd">⌘⇧V</span></td>
+                <td><span class="doc-kbd">Ctrl+Shift+V</span></td>
+              </tr>
+              <tr>
+                <td>打开设置抽屉</td>
+                <td><span class="doc-kbd">⌘,</span></td>
+                <td><span class="doc-kbd">Ctrl+,</span></td>
+              </tr>
+              <tr>
+                <td>连续范围多选消息</td>
+                <td><span class="doc-kbd">Shift</span> + 点击</td>
+                <td><span class="doc-kbd">Shift</span> + 点击</td>
+              </tr>
+            </tbody>
+          </table>
 
           <h3>Q1：在微信「选择电脑中的应用」里没看到 WeChatRelay？</h3>
           <ul>
             <li><strong>macOS</strong>：请确保已把 <code>WeChatRelay.app</code> 放进「应用程序」目录并至少启动过一次；然后打开「系统设置 → 通用 → 登录项与扩展 → 共享」，确认已勾选 <strong>WeChatRelay</strong>。</li>
-            <li><strong>Windows</strong>：请确保微信为 4.1 及以上版本，并在安装完成后按提示完成系统分享注册；若精简版系统不支持系统分享面板，也可直接把微信导出的 ZIP 拖入或用「从剪贴板导入」。</li>
+            <li><strong>Windows</strong>：请确保微信为 4.1 及以上版本，并在安装完成后打开一次主程序；若精简版系统不支持系统分享面板，也可右键导出的聊天 ZIP 选择「发送到 → WeChatRelay」，或直接拖入工作台 / 使用「剪贴板导入」。</li>
           </ul>
 
           <h3>Q2：macOS 首次打开提示「无法验证开发者」怎么办？</h3>
@@ -336,9 +515,14 @@
             右键点击 <code>WeChatRelay.app</code> 选择「打开」，或在「系统设置 → 隐私与安全性」底部点击「仍要打开」即可。
           </p>
 
-          <h3>Q3：想重新同步或移除智能体 Skill 怎么办？</h3>
+          <h3>Q3：为什么更新时跳转了浏览器，没有自动升级？</h3>
           <p>
-            打开 WeChatRelay 主窗口，点击右上角「<strong>设置（⌘,）</strong>」，在「启动时自动同步 Agent Skill」区域可查看写入路径、手改保护状态，并支持一键同步或移除官方 Skill。
+            请先在设置页底部确认当前版本号：<code>v0.2.0</code> 及更早版本尚未接入应用内更新器，需要从<a href="../#downloads" style="color: var(--ink); font-weight: 600; text-decoration: underline; text-underline-offset: 3px;">官网下载区</a>手动覆盖安装一次最新版；升级到 <code>v0.2.1</code> 及以上后，之后所有更新均会在应用内自动下载并支持一键重启安装。
+          </p>
+
+          <h3>Q4：想重新同步或移除智能体 Skill 怎么办？</h3>
+          <p>
+            打开 WeChatRelay 主窗口，按 <span class="doc-kbd">⌘,</span> / <span class="doc-kbd">Ctrl+,</span> 进入设置，在「AI 集成（CLI &amp; Skill）」区域即可查看写入路径、手改保护状态，并支持一键「立即同步 Skill」或「移除官方 Skill」。
           </p>
 
           <details class="faq-item" style="margin-top: 18px;">
@@ -360,11 +544,19 @@
           <a href="../releases/">版本发布</a>
           <a href="https://redaction.wumingai.xyz/" target="_blank" rel="noopener noreferrer">悟鸣脱敏</a>
           <a href="https://paste.wumingai.xyz/" target="_blank" rel="noopener noreferrer">WPaste</a>
+          <a href="https://zip.wumingai.xyz/" target="_blank" rel="noopener noreferrer">轻压</a>
           <a href="../#downloads">下载客户端</a>
           <a href="../#contact">联系我们</a>
         </div>
       </div>
     </footer>
+
+    <div class="lightbox" id="lightbox" role="dialog" aria-modal="true" aria-label="文档截图大图预览" hidden>
+      <div class="lightbox-inner">
+        <button type="button" class="lightbox-close" id="lightbox-close" aria-label="关闭预览">关闭 (Esc)</button>
+        <img id="lightbox-img" src="" alt="" />
+      </div>
+    </div>
 
     <script src="../app.js"></script>
   </body>
