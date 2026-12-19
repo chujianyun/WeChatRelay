@@ -12,7 +12,7 @@ pub mod updater;
 pub use models::{
     AppSettings, AttachmentItem, AttachmentKind, BatchSummary, ChatBatch, ChatMessage,
     ClipboardRestoreResult, ImportOutcome, InboxConsumeReport, InboxImportError, MergeOutcome,
-    OutputFormat, RedactionEntry, RestoreResult, ThemeMode,
+    OutputFormat, RedactionEntry, RelayFeedbackEffect, RestoreResult, ThemeMode,
 };
 pub use skill::{
     check_cli_status, check_skill_status, install_agent_skills, install_agent_skills_with_options,
@@ -670,5 +670,45 @@ mod tests {
             .set_attachments_selected_bulk(&imported.batch.id, true, false)
             .unwrap();
         assert!(included.batch.attachments.iter().all(|a| a.selected));
+    }
+
+    #[test]
+    fn relay_feedback_effect_defaults_and_serde_round_trip() {
+        let defaults = AppSettings::default();
+        assert_eq!(
+            defaults.relay_feedback_effect,
+            RelayFeedbackEffect::QuantumPortal
+        );
+        assert!(defaults.relay_feedback_sound);
+
+        let legacy_json = r#"{
+            "auto_copy_markdown": true,
+            "auto_redact_on_import": false,
+            "auto_ocr_images": false,
+            "popup_on_import": false,
+            "default_format": "markdown",
+            "redact_speakers": true,
+            "custom_redact_terms": [],
+            "auto_install_skill": true
+        }"#;
+        let parsed: AppSettings = serde_json::from_str(legacy_json).unwrap();
+        assert_eq!(
+            parsed.relay_feedback_effect,
+            RelayFeedbackEffect::QuantumPortal
+        );
+        assert!(parsed.relay_feedback_sound);
+
+        let cases = [
+            (RelayFeedbackEffect::QuantumPortal, "\"quantum_portal\""),
+            (RelayFeedbackEffect::DynamicIsland, "\"dynamic_island\""),
+            (RelayFeedbackEffect::PaperPlane, "\"paper_plane\""),
+            (RelayFeedbackEffect::None, "\"none\""),
+        ];
+        for (variant, expected_json) in cases {
+            let encoded = serde_json::to_string(&variant).unwrap();
+            assert_eq!(encoded, expected_json);
+            let decoded: RelayFeedbackEffect = serde_json::from_str(&encoded).unwrap();
+            assert_eq!(decoded, variant);
+        }
     }
 }

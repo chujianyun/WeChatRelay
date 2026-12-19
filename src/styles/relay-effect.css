@@ -1,0 +1,461 @@
+/* ==================== Transparent Overlay Window Root ==================== */
+html.wr-overlay-window,
+body.wr-overlay-window,
+html.wr-overlay-window #root {
+  background: transparent !important;
+  overflow: hidden !important;
+  margin: 0;
+  padding: 0;
+  width: 100%;
+  height: 100%;
+  user-select: none;
+  -webkit-user-select: none;
+}
+
+.wr-fx-root {
+  position: fixed;
+  inset: 0;
+  pointer-events: none;
+  z-index: 9990;
+  overflow: hidden;
+  background: transparent;
+}
+
+.wr-fx-root.standalone {
+  position: fixed;
+  inset: 0;
+}
+
+.wr-fx-canvas {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  pointer-events: none;
+  z-index: 1;
+}
+
+.wr-fx-stage {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  z-index: 2;
+  overflow: hidden;
+}
+
+/* ==================== Effect 1: Dynamic Island ==================== */
+.wr-island-wrap {
+  position: absolute;
+  top: 8px;
+  left: 50%;
+  transform: translateX(-50%);
+  width: 440px;
+  max-width: calc(100vw - 24px);
+  display: flex;
+  justify-content: center;
+  pointer-events: none;
+}
+
+.wr-island-capsule {
+  position: relative;
+  width: 168px;
+  height: 30px;
+  padding: 0 14px;
+  border-radius: 20px;
+  background: rgba(12, 12, 14, 0.94);
+  color: #fafafa;
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  box-shadow:
+    0 18px 44px rgba(0, 0, 0, 0.42),
+    0 0 0 1px rgba(255, 255, 255, 0.05) inset;
+  backdrop-filter: blur(22px);
+  -webkit-backdrop-filter: blur(22px);
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  opacity: 0;
+  transform: scale(0.62) translateY(-6px);
+  overflow: hidden;
+  pointer-events: auto;
+  transition:
+    width 0.42s cubic-bezier(0.34, 1.38, 0.64, 1),
+    height 0.42s cubic-bezier(0.34, 1.38, 0.64, 1),
+    transform 0.34s cubic-bezier(0.34, 1.38, 0.64, 1),
+    opacity 0.22s ease,
+    border-radius 0.35s ease;
+}
+
+.wr-island-capsule.open {
+  opacity: 1;
+  transform: scale(1) translateY(0);
+  width: 420px;
+  max-width: calc(100vw - 20px);
+  height: 58px;
+  border-radius: 24px;
+  padding: 0 16px;
+}
+
+.wr-island-row {
+  display: flex;
+  align-items: center;
+  gap: 11px;
+  width: 100%;
+}
+
+.wr-island-icon {
+  width: 30px;
+  height: 30px;
+  border-radius: 10px;
+  background: rgba(34, 197, 94, 0.18);
+  color: #4ade80;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+  animation: wrIslandPulse 1.6s ease-in-out infinite;
+}
+
+@keyframes wrIslandPulse {
+  0%, 100% { transform: scale(1); }
+  50% { transform: scale(1.08); }
+}
+
+.wr-island-text {
+  min-width: 0;
+  flex: 1;
+}
+
+.wr-island-title {
+  font-size: 12.5px;
+  font-weight: 600;
+  line-height: 1.25;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.wr-island-paused-tag {
+  font-size: 10.5px;
+  font-weight: 600;
+  color: #4ade80;
+  margin-left: 6px;
+}
+
+.wr-island-sub {
+  font-size: 11px;
+  color: rgba(255, 255, 255, 0.68);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  margin-top: 2px;
+}
+
+.wr-island-btn {
+  border: 1px solid rgba(255, 255, 255, 0.2);
+  background: rgba(255, 255, 255, 0.12);
+  color: #ffffff;
+  padding: 5px 11px;
+  border-radius: 999px;
+  font-size: 11px;
+  font-weight: 600;
+  white-space: nowrap;
+  cursor: pointer;
+  transition: background 0.15s ease, transform 0.15s ease;
+}
+
+.wr-island-btn:hover {
+  background: rgba(255, 255, 255, 0.24);
+}
+
+.wr-island-btn:active {
+  transform: scale(0.96);
+}
+
+.wr-island-progress {
+  position: absolute;
+  left: 16px;
+  right: 16px;
+  bottom: 0;
+  height: 2.5px;
+  background: rgba(255, 255, 255, 0.08);
+  border-radius: 999px;
+  overflow: hidden;
+}
+
+.wr-island-progress > i {
+  display: block;
+  height: 100%;
+  width: 100%;
+  transform-origin: left center;
+  background: linear-gradient(90deg, #22c55e, #22d3ee);
+}
+
+/* ==================== Effect 2: Quantum Portal ==================== */
+.wr-portal-wrap {
+  position: absolute;
+  left: 50%;
+  top: 46%;
+  width: 280px;
+  height: 280px;
+  transform: translate(-50%, -50%);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.wr-portal-ring {
+  position: absolute;
+  width: 126px;
+  height: 126px;
+  border-radius: 50%;
+  background: conic-gradient(from 0deg, #06b6d4, #6366f1, #22c55e, #06b6d4);
+  filter: blur(0.8px);
+  opacity: 0;
+  transform: scale(0.2);
+  -webkit-mask: radial-gradient(circle, transparent 52%, #000 55%, #000 71%, transparent 73%);
+  mask: radial-gradient(circle, transparent 52%, #000 55%, #000 71%, transparent 73%);
+  animation: wrPortalSpin 1.05s linear infinite;
+  transition: transform 0.32s cubic-bezier(0.34, 1.56, 0.64, 1), opacity 0.24s ease;
+}
+
+.wr-portal-ring.open {
+  opacity: 0.96;
+  transform: scale(1.22);
+}
+
+@keyframes wrPortalSpin {
+  from { transform: scale(1.22) rotate(0deg); }
+  to { transform: scale(1.22) rotate(360deg); }
+}
+
+.wr-portal-core {
+  position: absolute;
+  width: 62px;
+  height: 62px;
+  border-radius: 50%;
+  background: radial-gradient(circle, rgba(34, 211, 238, 0.9), rgba(99, 102, 241, 0.5) 55%, transparent 75%);
+  opacity: 0;
+  transform: scale(0.2);
+  transition: transform 0.28s ease, opacity 0.24s ease;
+}
+
+.wr-portal-core.open {
+  opacity: 1;
+  transform: scale(1.15);
+}
+
+.wr-mini-card {
+  position: absolute;
+  width: 82px;
+  padding: 7px 8px;
+  border-radius: 8px;
+  background: rgba(255, 255, 255, 0.96);
+  color: #18181b;
+  border: 1px solid rgba(212, 212, 216, 0.95);
+  box-shadow: 0 10px 24px rgba(0, 0, 0, 0.18);
+  font-size: 9.5px;
+  line-height: 1.3;
+  will-change: transform, opacity;
+}
+
+.wr-mini-card strong {
+  display: block;
+  font-weight: 700;
+  font-size: 9.5px;
+}
+
+.wr-mini-card i {
+  display: block;
+  height: 4px;
+  border-radius: 2px;
+  background: #d4d4d8;
+  margin-top: 4px;
+}
+
+.wr-mini-card i.g {
+  background: #1f9d55;
+  width: 68%;
+}
+
+.wr-ai-crystal {
+  position: absolute;
+  width: 38px;
+  height: 38px;
+  border-radius: 10px;
+  background: linear-gradient(135deg, #22d3ee, #6366f1 55%, #22c55e);
+  box-shadow:
+    0 0 30px rgba(34, 211, 238, 0.85),
+    0 0 12px rgba(255, 255, 255, 0.85) inset;
+  transform: rotate(45deg) scale(0);
+  opacity: 0;
+  will-change: transform, opacity;
+}
+
+.wr-shockwave {
+  position: absolute;
+  width: 64px;
+  height: 64px;
+  border-radius: 50%;
+  border: 2.5px solid #22d3ee;
+  opacity: 0;
+  transform: scale(0.3);
+}
+
+.wr-shockwave.boom {
+  animation: wrShockwaveOut 0.56s ease-out forwards;
+}
+
+@keyframes wrShockwaveOut {
+  0% { opacity: 0.92; transform: scale(0.3); }
+  100% { opacity: 0; transform: scale(3.5); }
+}
+
+/* ==================== Effect 3: Paper Plane ==================== */
+.wr-fx-plane {
+  position: absolute;
+  left: 0;
+  top: 0;
+  width: 48px;
+  height: 48px;
+  margin-left: -24px;
+  margin-top: -24px;
+  filter: drop-shadow(0 8px 18px rgba(16, 185, 129, 0.45));
+  will-change: transform, opacity;
+}
+
+/* ==================== Shared Arrival Beacon & Micro-Toast ==================== */
+.wr-arrival-beacon {
+  position: absolute;
+  width: 34px;
+  height: 34px;
+  margin-left: -17px;
+  margin-top: -17px;
+  border-radius: 50%;
+  border: 2px solid #22c55e;
+  box-shadow: 0 0 18px rgba(34, 197, 94, 0.6);
+  opacity: 0;
+  animation: wrBeaconPulse 0.72s ease-out forwards;
+}
+
+@keyframes wrBeaconPulse {
+  0% { transform: scale(0.4); opacity: 0.95; }
+  100% { transform: scale(2.4); opacity: 0; }
+}
+
+.wr-arrival-toast {
+  position: absolute;
+  padding: 7px 13px;
+  border-radius: 999px;
+  background: rgba(12, 12, 14, 0.92);
+  color: #ffffff;
+  border: 1px solid rgba(74, 222, 128, 0.42);
+  box-shadow: 0 14px 34px rgba(0, 0, 0, 0.36);
+  backdrop-filter: blur(14px);
+  -webkit-backdrop-filter: blur(14px);
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  font-size: 12px;
+  font-weight: 600;
+  white-space: nowrap;
+  opacity: 0;
+  transform: translateY(-8px) scale(0.88);
+  transition:
+    opacity 0.22s ease,
+    transform 0.32s cubic-bezier(0.34, 1.56, 0.64, 1);
+}
+
+.wr-arrival-toast.top-right {
+  top: 40px;
+  right: 22px;
+}
+
+.wr-arrival-toast.bottom-right {
+  bottom: 44px;
+  right: 22px;
+}
+
+.wr-arrival-toast.show {
+  opacity: 1;
+  transform: translateY(0) scale(1);
+}
+
+.wr-arrival-dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: #4ade80;
+  box-shadow: 0 0 8px #4ade80;
+  flex-shrink: 0;
+}
+
+/* ==================== Settings Effect Picker Cards ==================== */
+.fx-picker-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  margin-bottom: 10px;
+}
+
+.fx-picker-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px;
+}
+
+.fx-option-card {
+  text-align: left;
+  padding: 10px 11px;
+  border-radius: 10px;
+  border: 1px solid var(--border);
+  background: var(--panel-subtle);
+  color: var(--text);
+  cursor: pointer;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  transition: border-color 0.16s ease, background 0.16s ease, transform 0.12s ease;
+}
+
+.fx-option-card:hover {
+  background: var(--hover);
+  border-color: var(--border-strong);
+}
+
+.fx-option-card.active {
+  background: var(--ok-soft);
+  border-color: var(--ok-border);
+  box-shadow: 0 0 0 1px var(--ok-border) inset;
+}
+
+.fx-option-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+}
+
+.fx-option-title {
+  font-size: 12.5px;
+  font-weight: 600;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+}
+
+.fx-option-badge {
+  font-size: 10px;
+  font-weight: 700;
+  padding: 1px 6px;
+  border-radius: 999px;
+  background: var(--ok-soft);
+  color: var(--ok);
+  border: 1px solid var(--ok-border);
+}
+
+.fx-option-desc {
+  font-size: 11px;
+  color: var(--muted);
+  line-height: 1.4;
+}

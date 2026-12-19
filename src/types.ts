@@ -1,6 +1,24 @@
 export type AttachmentKind = "image" | "video" | "audio" | "file";
 export type OutputFormat = "markdown" | "xml" | "plain";
 export type ThemeMode = "system" | "light" | "dark";
+export type RelayFeedbackEffect =
+  | "quantum_portal"
+  | "dynamic_island"
+  | "paper_plane"
+  | "none";
+
+export interface RelayEffectPayload {
+  id: number;
+  effect: RelayFeedbackEffect;
+  sound: boolean;
+  message_count: number;
+  estimated_tokens: number;
+  redacted: boolean;
+  redacted_count: number;
+  title: string;
+  summary_line: string;
+  is_preview: boolean;
+}
 
 export type UpdateStatus =
   | { kind: "idle" }
@@ -172,6 +190,8 @@ export interface AppSettings {
   history_retention_days: number;
   close_to_tray: boolean;
   theme: ThemeMode;
+  relay_feedback_effect: RelayFeedbackEffect;
+  relay_feedback_sound: boolean;
 }
 
 export interface UpdateCheckResult {

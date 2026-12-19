@@ -2,12 +2,15 @@ mod updater;
 
 use serde::Serialize;
 use std::path::PathBuf;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 use tauri::menu::{Menu, MenuItem, PredefinedMenuItem};
 use tauri::tray::TrayIconBuilder;
-use tauri::{AppHandle, Emitter, Manager, Theme, WindowEvent};
+use tauri::{
+    AppHandle, Emitter, LogicalPosition, LogicalSize, Manager, Position, Size, Theme, WebviewUrl,
+    WebviewWindowBuilder, WindowEvent,
+};
 use updater::{check_for_update_tauri, global_updater, install_ready_update_tauri, UpdateStatus};
 use wechat_relay_core::clipboard::{read_clipboard, write_clipboard};
 use wechat_relay_core::formatter::{estimate_tokens, render_batch};
@@ -18,14 +21,35 @@ use wechat_relay_core::{
     install_agent_skills_with_options, install_cli_to_path as core_install_cli_to_path,
     uninstall_agent_skills, AppSettings, AttachmentKind, BatchSummary, ChatBatch,
     CliInstallStatus, ClipboardRestoreResult, ImportOutcome, MergeOutcome, OutputFormat,
-    RelayStore, RestoreResult, SkillInstallReport, SkillStatusReport, SkillUninstallReport,
-    ThemeMode, UpdateCheckResult,
+    RelayFeedbackEffect, RelayStore, RestoreResult, SkillInstallReport, SkillStatusReport,
+    SkillUninstallReport, ThemeMode, UpdateCheckResult,
 };
 
 const TRAY_ID: &str = "main-tray";
+const RELAY_EFFECT_WINDOW_LABEL: &str = "relay-effect";
 
 #[derive(Default)]
 struct OcrCancelState(Mutex<Option<Arc<AtomicBool>>>);
+
+#[derive(Default)]
+struct PendingRelayEffect(Mutex<Option<RelayEffectPayload>>);
+
+#[derive(Default)]
+struct RelayEffectSeq(AtomicU64);
+
+#[derive(Debug, Clone, Serialize)]
+struct RelayEffectPayload {
+    id: u64,
+    effect: RelayFeedbackEffect,
+    sound: bool,
+    message_count: usize,
+    estimated_tokens: usize,
+    redacted: bool,
+    redacted_count: usize,
+    title: String,
+    summary_line: String,
+    is_preview: bool,
+}
 
 #[derive(Debug, Clone, Serialize)]
 struct OcrProgressPayload {
@@ -62,6 +86,132 @@ fn apply_window_theme(app: &AppHandle, mode: ThemeMode) {
         };
         let _ = win.set_theme(target);
     }
+}
+
+fn ensure_relay_effect_window(app: &AppHandle) -> Option<tauri::WebviewWindow> {
+    if let Some(existing) = app.get_webview_window(RELAY_EFFECT_WINDOW_LABEL) {
+        return Some(existing);
+    }
+    let builder = WebviewWindowBuilder::new(
+        app,
+        RELAY_EFFECT_WINDOW_LABEL,
+        WebviewUrl::App("index.html?window=relay-effect".into()),
+    )
+    .title("WeChatRelay Effect")
+    .transparent(true)
+    .decorations(false)
+    .shadow(false)
+    .always_on_top(true)
+    .skip_taskbar(true)
+    .resizable(false)
+    .focused(false)
+    .visible(false)
+    .visible_on_all_workspaces(true)
+    .inner_size(460.0, 112.0);
+    builder.build().ok()
+}
+
+fn next_relay_effect_id(app: &AppHandle) -> u64 {
+    app.state::<RelayEffectSeq>()
+        .0
+        .fetch_add(1, Ordering::Relaxed)
+        .wrapping_add(1)
+}
+
+fn trigger_relay_effect(app: &AppHandle, payload: RelayEffectPayload) {
+    if payload.effect == RelayFeedbackEffect::None {
+        if let Some(win) = app.get_webview_window(RELAY_EFFECT_WINDOW_LABEL) {
+            let _ = win.hide();
+        }
+        return;
+    }
+
+    {
+        let pending = app.state::<PendingRelayEffect>();
+        if let Ok(mut guard) = pending.0.lock() {
+            *guard = Some(payload.clone());
+        };
+    }
+
+    let Some(win) = ensure_relay_effect_window(app) else {
+        return;
+    };
+
+    let (mon_x, mon_y, mon_w, mon_h) = match win.primary_monitor().ok().flatten() {
+        Some(mon) => {
+            let scale = mon.scale_factor();
+            let pos = mon.position();
+            let size = mon.size();
+            (
+                pos.x as f64 / scale,
+                pos.y as f64 / scale,
+                size.width as f64 / scale,
+                size.height as f64 / scale,
+            )
+        }
+        None => (0.0, 0.0, 1440.0, 900.0),
+    };
+
+    match payload.effect {
+        RelayFeedbackEffect::DynamicIsland => {
+            let w = 460.0;
+            let h = 112.0;
+            let _ = win.set_size(Size::Logical(LogicalSize::new(w, h)));
+            let _ = win.set_position(Position::Logical(LogicalPosition::new(
+                mon_x + (mon_w - w) / 2.0,
+                mon_y,
+            )));
+            let _ = win.set_ignore_cursor_events(false);
+        }
+        RelayFeedbackEffect::QuantumPortal | RelayFeedbackEffect::PaperPlane => {
+            let _ = win.set_size(Size::Logical(LogicalSize::new(mon_w, mon_h)));
+            let _ = win.set_position(Position::Logical(LogicalPosition::new(mon_x, mon_y)));
+            let _ = win.set_ignore_cursor_events(true);
+        }
+        RelayFeedbackEffect::None => return,
+    }
+
+    let _ = win.show();
+    let _ = app.emit_to(RELAY_EFFECT_WINDOW_LABEL, "relay-effect-play", &payload);
+}
+
+fn trigger_relay_effect_for_outcome(
+    app: &AppHandle,
+    settings: &AppSettings,
+    outcome: &ImportOutcome,
+) {
+    if settings.relay_feedback_effect == RelayFeedbackEffect::None {
+        return;
+    }
+    let selected_count = outcome.batch.messages.iter().filter(|m| m.selected).count();
+    let message_count = if selected_count > 0 {
+        selected_count
+    } else {
+        outcome.batch.messages.len()
+    };
+    let redacted_count = outcome
+        .batch
+        .redaction_map
+        .iter()
+        .filter(|e| !e.excluded)
+        .count();
+    let payload = RelayEffectPayload {
+        id: next_relay_effect_id(app),
+        effect: settings.relay_feedback_effect,
+        sound: settings.relay_feedback_sound,
+        message_count,
+        estimated_tokens: outcome.estimated_tokens,
+        redacted: outcome.batch.redacted,
+        redacted_count: if outcome.batch.redacted {
+            redacted_count
+        } else {
+            0
+        },
+        title: outcome.batch.title.clone(),
+        summary_line: outcome.summary_line.clone(),
+        is_preview: false,
+    };
+    trigger_relay_effect(app, payload);
 }
 
 fn build_tray_menu(app: &AppHandle) -> tauri::Result<Menu<tauri::Wry>> {
@@ -843,6 +993,54 @@ fn consume_inbox(app: AppHandle) -> Result<Vec<ImportOutcome>, String> {
     Ok(outcomes)
 }
 
+#[tauri::command]
+fn take_pending_relay_effect(app: AppHandle) -> Option<RelayEffectPayload> {
+    let pending = app.state::<PendingRelayEffect>();
+    pending.0.lock().ok().and_then(|mut guard| guard.take())
+}
+
+#[tauri::command]
+fn hide_relay_effect_overlay(app: AppHandle) {
+    if let Some(win) = app.get_webview_window(RELAY_EFFECT_WINDOW_LABEL) {
+        let _ = win.hide();
+    }
+}
+
+#[tauri::command]
+fn open_workbench_from_overlay(app: AppHandle) {
+    if let Some(win) = app.get_webview_window(RELAY_EFFECT_WINDOW_LABEL) {
+        let _ = win.hide();
+    }
+    show_main_window(&app);
+}
+
+#[tauri::command]
+fn preview_relay_effect(
+    app: AppHandle,
+    effect: Option<RelayFeedbackEffect>,
+    sound: Option<bool>,
+) -> Result<(), String> {
+    let settings = RelayStore::open_default()
+        .map(|s| s.load_settings())
+        .unwrap_or_default();
+    let chosen_effect = effect.unwrap_or(settings.relay_feedback_effect);
+    let chosen_sound = sound.unwrap_or(settings.relay_feedback_sound);
+    let payload = RelayEffectPayload {
+        id: next_relay_effect_id(&app),
+        effect: chosen_effect,
+        sound: chosen_sound,
+        message_count: 18,
+        estimated_tokens: 1240,
+        redacted: true,
+        redacted_count: 5,
+        title: "示例预览 · 客户沟通群".to_string(),
+        summary_line: "已脱敏 5 处 · 约 1,240 tokens".to_string(),
+        is_preview: true,
+    };
+    trigger_relay_effect(&app, payload);
+    Ok(())
+}
+
 #[cfg(target_os = "windows")]
 fn ensure_windows_sendto_shortcut() {
     use std::os::windows::process::CommandExt;
@@ -910,14 +1108,23 @@ pub fn run() {
         .plugin(tauri_plugin_process::init())
         .plugin(tauri_plugin_updater::Builder::new().build())
         .manage(OcrCancelState::default())
+        .manage(PendingRelayEffect::default())
+        .manage(RelayEffectSeq::default())
         .on_window_event(|window, event| {
             if let WindowEvent::CloseRequested { api, .. } = event {
+                if window.label() == RELAY_EFFECT_WINDOW_LABEL {
+                    api.prevent_close();
+                    let _ = window.hide();
+                    return;
+                }
                 let close_to_tray = RelayStore::open_default()
                     .map(|s| s.load_settings().close_to_tray)
                     .unwrap_or(true);
                 if close_to_tray {
                     api.prevent_close();
                     let _ = window.hide();
+                } else if window.label() == "main" {
+                    window.app_handle().exit(0);
                 }
             }
         })
@@ -996,7 +1203,9 @@ pub fn run() {
                     if let Ok(store) = RelayStore::open_default() {
                         match store.import_paths(&files, None, None, true) {
                             Ok(outcome) => {
+                                let settings = store.load_settings();
                                 refresh_tray_menu(&launch_handle);
+                                trigger_relay_effect_for_outcome(&launch_handle, &settings, &outcome);
                                 maybe_trigger_auto_ocr(&launch_handle, &outcome);
                                 let _ = launch_handle.emit("inbox-imported", outcome);
                             }
@@ -1030,6 +1239,13 @@ pub fn run() {
                 });
             }
 
+            // Pre-warm hidden overlay window so the first forward plays without WebView cold-start lag
+            let prewarm_handle = app.handle().clone();
+            std::thread::spawn(move || {
+                std::thread::sleep(Duration::from_millis(1200));
+                let _ = ensure_relay_effect_window(&prewarm_handle);
+            });
+
             // Fast-polling shared inbox watcher (200ms) for archives dropped by ShareExtension / ShareTarget
             let handle = app.handle().clone();
             std::thread::spawn(move || loop {
@@ -1044,6 +1260,7 @@ pub fn run() {
                             if settings.popup_on_import {
                                 show_main_window(&handle);
                             }
+                            trigger_relay_effect_for_outcome(&handle, &settings, last);
                             refresh_tray_menu(&handle);
                             let _ = handle.emit("inbox-imported", last);
                             maybe_trigger_auto_ocr(&handle, last);
@@ -1099,6 +1316,10 @@ pub fn run() {
             check_update,
             open_external_url,
             consume_inbox,
+            take_pending_relay_effect,
+            hide_relay_effect_overlay,
+            open_workbench_from_overlay,
+            preview_relay_effect,
         ])
         .run(tauri::generate_context!())
         .expect("error while running WeChatRelay");
