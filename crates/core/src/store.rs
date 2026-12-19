@@ -381,6 +381,17 @@ impl RelayStore {
         Ok(batches)
     }
 
+    pub fn count_batches(&self) -> Result<usize> {
+        let mut count = 0usize;
+        for entry in fs::read_dir(self.batches_dir())? {
+            let entry = entry?;
+            if entry.path().join("batch.json").is_file() {
+                count += 1;
+            }
+        }
+        Ok(count)
+    }
+
     pub fn delete_batch(&self, batch_id: &str) -> Result<()> {
         if let Ok(batch) = self.get_batch(batch_id) {
             if let Some(src) = batch.source_dir {
@@ -594,6 +605,25 @@ impl RelayStore {
         }
         if !found {
             return Err(anyhow!("未找到附件: {attachment_id}"));
+        }
+        self.save_batch(&batch)?;
+        self.finalize_outcome(
+            batch,
+            settings.default_format,
+            sync_clipboard && settings.auto_copy_markdown,
+        )
+    }
+
+    pub fn set_attachments_selected_bulk(
+        &self,
+        batch_id: &str,
+        selected: bool,
+        sync_clipboard: bool,
+    ) -> Result<ImportOutcome> {
+        let settings = self.load_settings();
+        let mut batch = self.get_batch(batch_id)?;
+        for att in &mut batch.attachments {
+            att.selected = selected;
         }
         self.save_batch(&batch)?;
         self.finalize_outcome(
@@ -878,6 +908,56 @@ impl RelayStore {
             outcome,
             deduplicated_count,
             reordered,
+        })
+    }
+
+    /// Chronologically merges 2 or more batches into the newest one and deletes the merged sources.
+    pub fn merge_batches_multi(
+        &self,
+        batch_ids: &[String],
+        sync_clipboard: bool,
+    ) -> Result<MergeOutcome> {
+        let mut unique_ids = Vec::new();
+        for id in batch_ids {
+            if !unique_ids.contains(id) {
+                unique_ids.push(id.clone());
+            }
+        }
+        if unique_ids.len() < 2 {
+            return Err(anyhow!("请至少选择 2 个批次进行合并"));
+        }
+
+        let mut loaded: Vec<ChatBatch> = Vec::with_capacity(unique_ids.len());
+        for id in &unique_ids {
+            loaded.push(self.get_batch(id)?);
+        }
+        // Sort newest -> oldest so target is the newest batch
+        loaded.sort_by(|a, b| b.created_at.cmp(&a.created_at));
+        let target_id = loaded[0].id.clone();
+        // Merge remaining batches from newest-next down to oldest (each merge_batches_detailed orders chronologically)
+        let mut total_dedup = 0usize;
+        let mut any_reordered = false;
+        let mut last_outcome: Option<ImportOutcome> = None;
+
+        for idx in 1..loaded.len() {
+            let source_id = &loaded[idx].id;
+            let is_last = idx + 1 == loaded.len();
+            let merged = self.merge_batches_detailed(
+                &target_id,
+                source_id,
+                sync_clipboard && is_last,
+            )?;
+            total_dedup += merged.deduplicated_count;
+            any_reordered = any_reordered || merged.reordered;
+            last_outcome = Some(merged.outcome);
+            let _ = self.delete_batch(source_id);
+        }
+
+        let outcome = last_outcome.ok_or_else(|| anyhow!("合并批次失败"))?;
+        Ok(MergeOutcome {
+            outcome,
+            deduplicated_count: total_dedup,
+            reordered: any_reordered,
         })
     }
 

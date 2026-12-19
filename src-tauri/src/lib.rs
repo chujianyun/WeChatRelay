@@ -236,6 +236,12 @@ fn list_batches(limit: Option<usize>) -> Result<Vec<BatchSummary>, String> {
 }
 
 #[tauri::command]
+fn count_batches() -> Result<usize, String> {
+    let store = RelayStore::open_default().map_err(map_err)?;
+    store.count_batches().map_err(map_err)
+}
+
+#[tauri::command]
 fn get_batch(batch_id: String) -> Result<ChatBatch, String> {
     let store = RelayStore::open_default().map_err(map_err)?;
     store.get_batch(&batch_id).map_err(map_err)
@@ -257,6 +263,137 @@ fn copy_rendered(batch_id: String, format: OutputFormat) -> Result<String, Strin
     let rendered = render_batch(&batch, format);
     write_clipboard(&rendered).map_err(map_err)?;
     Ok(rendered)
+}
+
+#[tauri::command]
+fn copy_text(text: String) -> Result<(), String> {
+    write_clipboard(&text).map_err(map_err)
+}
+
+fn encode_base64(bytes: &[u8]) -> String {
+    const TABLE: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+    let mut out = String::with_capacity(bytes.len().div_ceil(3) * 4);
+    for chunk in bytes.chunks(3) {
+        let b0 = chunk[0] as u32;
+        let b1 = if chunk.len() > 1 { chunk[1] as u32 } else { 0 };
+        let b2 = if chunk.len() > 2 { chunk[2] as u32 } else { 0 };
+        let n = (b0 << 16) | (b1 << 8) | b2;
+        out.push(TABLE[((n >> 18) & 0x3f) as usize] as char);
+        out.push(TABLE[((n >> 12) & 0x3f) as usize] as char);
+        if chunk.len() > 1 {
+            out.push(TABLE[((n >> 6) & 0x3f) as usize] as char);
+        } else {
+            out.push('=');
+        }
+        if chunk.len() > 2 {
+            out.push(TABLE[(n & 0x3f) as usize] as char);
+        } else {
+            out.push('=');
+        }
+    }
+    out
+}
+
+#[tauri::command]
+fn read_attachment_preview(path: String) -> Result<String, String> {
+    let p = PathBuf::from(&path);
+    if !p.is_file() {
+        return Err("图片文件不存在".to_string());
+    }
+    let ext = p
+        .extension()
+        .and_then(|e| e.to_str())
+        .map(|s| s.to_ascii_lowercase())
+        .unwrap_or_default();
+    let mime = match ext.as_str() {
+        "png" => "image/png",
+        "jpg" | "jpeg" => "image/jpeg",
+        "webp" => "image/webp",
+        "gif" => "image/gif",
+        "bmp" => "image/bmp",
+        _ => return Err("暂不支持预览该图片格式".to_string()),
+    };
+    let store = RelayStore::open_default().map_err(map_err)?;
+    let canonical = p.canonicalize().map_err(map_err)?;
+    let allowed_root = store
+        .root_dir()
+        .canonicalize()
+        .unwrap_or_else(|_| store.root_dir().to_path_buf());
+    if !canonical.starts_with(&allowed_root) {
+        return Err("不允许读取工作区外的图片".to_string());
+    }
+    let meta = std::fs::metadata(&canonical).map_err(map_err)?;
+    if meta.len() > 8 * 1024 * 1024 {
+        return Err("图片超过 8MB，请点击「定位」使用系统预览".to_string());
+    }
+    let bytes = std::fs::read(&canonical).map_err(map_err)?;
+    Ok(format!("data:{mime};base64,{}", encode_base64(&bytes)))
+}
+
+#[tauri::command]
+async fn pick_import_files() -> Result<Vec<String>, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        #[cfg(target_os = "macos")]
+        {
+            let script = r#"
+set chosen to choose file with prompt "选择要导入 WeChatRelay 的聊天导出文件（.zip / .txt / .md / 图片）" with multiple selections allowed
+set out to ""
+repeat with f in chosen
+    set out to out & (POSIX path of f) & linefeed
+end repeat
+return out
+"#;
+            let output = std::process::Command::new("osascript")
+                .arg("-e")
+                .arg(script)
+                .output()
+                .map_err(map_err)?;
+            if !output.status.success() {
+                // User cancelled dialog (-128)
+                return Ok(Vec::new());
+            }
+            let stdout = String::from_utf8_lossy(&output.stdout);
+            let paths: Vec<String> = stdout
+                .lines()
+                .map(|l| l.trim().to_string())
+                .filter(|l| !l.is_empty())
+                .collect();
+            Ok(paths)
+        }
+        #[cfg(target_os = "windows")]
+        {
+            use std::os::windows::process::CommandExt;
+            const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+            let script = r#"
+Add-Type -AssemblyName System.Windows.Forms
+$dlg = New-Object System.Windows.Forms.OpenFileDialog
+$dlg.Multiselect = $true
+$dlg.Title = '选择要导入 WeChatRelay 的文件'
+$dlg.Filter = '支持的文件 (*.zip;*.txt;*.md;*.png;*.jpg;*.jpeg)|*.zip;*.txt;*.md;*.png;*.jpg;*.jpeg|所有文件 (*.*)|*.*'
+if ($dlg.ShowDialog() -eq [System.Windows.Forms.DialogResult]::OK) {
+    $dlg.FileNames -join "`n"
+}
+"#;
+            let output = std::process::Command::new("powershell")
+                .creation_flags(CREATE_NO_WINDOW)
+                .args(["-NoProfile", "-STA", "-Command", script])
+                .output()
+                .map_err(map_err)?;
+            let stdout = String::from_utf8_lossy(&output.stdout);
+            let paths: Vec<String> = stdout
+                .lines()
+                .map(|l| l.trim().to_string())
+                .filter(|l| !l.is_empty())
+                .collect();
+            Ok(paths)
+        }
+        #[cfg(not(any(target_os = "macos", target_os = "windows")))]
+        {
+            Err("当前平台请直接将文件拖入窗口导入".to_string())
+        }
+    })
+    .await
+    .map_err(map_err)?
 }
 
 #[tauri::command]
@@ -371,6 +508,20 @@ fn set_attachment_selected(
 }
 
 #[tauri::command]
+fn set_attachments_selected_bulk(
+    app: AppHandle,
+    batch_id: String,
+    selected: bool,
+) -> Result<ImportOutcome, String> {
+    let store = RelayStore::open_default().map_err(map_err)?;
+    let outcome = store
+        .set_attachments_selected_bulk(&batch_id, selected, true)
+        .map_err(map_err)?;
+    refresh_tray_menu(&app);
+    Ok(outcome)
+}
+
+#[tauri::command]
 async fn run_ocr(
     app: AppHandle,
     batch_id: String,
@@ -462,6 +613,19 @@ fn merge_batches_detailed(
     let store = RelayStore::open_default().map_err(map_err)?;
     let merged = store
         .merge_batches_detailed(&target_id, &source_id, true)
+        .map_err(map_err)?;
+    refresh_tray_menu(&app);
+    Ok(merged)
+}
+
+#[tauri::command]
+fn merge_batches_multi(
+    app: AppHandle,
+    batch_ids: Vec<String>,
+) -> Result<MergeOutcome, String> {
+    let store = RelayStore::open_default().map_err(map_err)?;
+    let merged = store
+        .merge_batches_multi(&batch_ids, true)
         .map_err(map_err)?;
     refresh_tray_menu(&app);
     Ok(merged)
@@ -892,9 +1056,13 @@ pub fn run() {
         })
         .invoke_handler(tauri::generate_handler![
             list_batches,
+            count_batches,
             get_batch,
             render_output,
             copy_rendered,
+            copy_text,
+            read_attachment_preview,
+            pick_import_files,
             import_paths,
             import_plain_text,
             import_from_clipboard,
@@ -904,10 +1072,12 @@ pub fn run() {
             set_message_selected,
             set_messages_selected_bulk,
             set_attachment_selected,
+            set_attachments_selected_bulk,
             run_ocr,
             cancel_ocr,
             merge_batches,
             merge_batches_detailed,
+            merge_batches_multi,
             rename_batch,
             delete_batch,
             clear_all_batches,

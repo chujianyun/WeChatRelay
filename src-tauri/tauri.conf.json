@@ -13,11 +13,13 @@
     "windows": [
       {
         "title": "WeChatRelay · 微信 AI 上下文工作台",
-        "width": 1060,
+        "width": 1080,
         "height": 720,
         "minWidth": 820,
         "minHeight": 560,
-        "resizable": true
+        "resizable": true,
+        "titleBarStyle": "Overlay",
+        "hiddenTitle": true
       }
     ],
     "security": {

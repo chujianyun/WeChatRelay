@@ -607,4 +607,68 @@ mod tests {
         assert_eq!(removed.preserved_user_modified.len(), 1);
         assert!(claude_skill.exists());
     }
+
+    #[test]
+    fn count_batches_and_multi_merge_chronologically() {
+        let tmp = TempDir::new().unwrap();
+        let store = RelayStore::open_at(tmp.path().join("data")).unwrap();
+
+        let b1 = store
+            .import_plain_text("张三 10:00\n第一段消息", None, Some(false), false)
+            .unwrap();
+        std::thread::sleep(std::time::Duration::from_millis(15));
+        let b2 = store
+            .import_plain_text(
+                "张三 10:00\n第一段消息\n\n李四 10:05\n第二段消息",
+                None,
+                Some(false),
+                false,
+            )
+            .unwrap();
+        std::thread::sleep(std::time::Duration::from_millis(15));
+        let b3 = store
+            .import_plain_text("王五 10:10\n第三段消息", None, Some(false), false)
+            .unwrap();
+
+        assert_eq!(store.count_batches().unwrap(), 3);
+
+        let merged = store
+            .merge_batches_multi(
+                &[b1.batch.id.clone(), b3.batch.id.clone(), b2.batch.id.clone()],
+                false,
+            )
+            .unwrap();
+        assert_eq!(store.count_batches().unwrap(), 1);
+        assert_eq!(merged.deduplicated_count, 1);
+        assert_eq!(merged.outcome.batch.messages.len(), 3);
+        assert_eq!(merged.outcome.batch.messages[0].content, "第一段消息");
+        assert_eq!(merged.outcome.batch.messages[1].content, "第二段消息");
+        assert_eq!(merged.outcome.batch.messages[2].content, "第三段消息");
+    }
+
+    #[test]
+    fn bulk_toggle_attachments_updates_all_selected_flags() {
+        let tmp = TempDir::new().unwrap();
+        let store = RelayStore::open_at(tmp.path().join("data")).unwrap();
+        let p1 = tmp.path().join("a.png");
+        let p2 = tmp.path().join("b.png");
+        fs::write(&p1, b"png1").unwrap();
+        fs::write(&p2, b"png2").unwrap();
+
+        let imported = store
+            .import_paths(&[p1, p2], None, Some(false), false)
+            .unwrap();
+        assert_eq!(imported.batch.attachments.len(), 2);
+        assert!(imported.batch.attachments.iter().all(|a| a.selected));
+
+        let excluded = store
+            .set_attachments_selected_bulk(&imported.batch.id, false, false)
+            .unwrap();
+        assert!(excluded.batch.attachments.iter().all(|a| !a.selected));
+
+        let included = store
+            .set_attachments_selected_bulk(&imported.batch.id, true, false)
+            .unwrap();
+        assert!(included.batch.attachments.iter().all(|a| a.selected));
+    }
 }
