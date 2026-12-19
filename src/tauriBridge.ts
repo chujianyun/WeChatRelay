@@ -1,0 +1,553 @@
+import { invoke as tauriInvoke } from "@tauri-apps/api/core";
+import { listen as tauriListen, type UnlistenFn } from "@tauri-apps/api/event";
+import { getCurrentWebview } from "@tauri-apps/api/webview";
+import type {
+  AppSettings,
+  BatchSummary,
+  ChatBatch,
+  CliInstallStatus,
+  ClipboardRestoreResult,
+  ImportOutcome,
+  MergeOutcome,
+  OutputFormat,
+  RestoreResult,
+  SkillStatusReport,
+  UpdateStatus,
+} from "./types";
+import { isTauriRuntime } from "./utils/platform";
+
+function isPreviewMockEnabled(): boolean {
+  if (isTauriRuntime) return false;
+  if (typeof window === "undefined") return false;
+  return new URLSearchParams(window.location.search).get("preview") === "1";
+}
+
+function makeSampleSvgDataUrl(title: string, accent: string): string {
+  const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="520" height="300" viewBox="0 0 520 300">
+    <rect width="520" height="300" fill="#f7f7f8"/>
+    <rect x="28" y="24" width="464" height="252" rx="10" fill="#ffffff" stroke="#e4e4e7"/>
+    <rect x="48" y="48" width="180" height="16" rx="4" fill="${accent}" fill-opacity="0.88"/>
+    <text x="48" y="96" font-family="-apple-system, PingFang SC, sans-serif" font-size="16" font-weight="600" fill="#111112">${title}</text>
+    <rect x="48" y="118" width="400" height="12" rx="4" fill="#e4e4e7"/>
+    <rect x="48" y="142" width="340" height="12" rx="4" fill="#e4e4e7"/>
+    <rect x="48" y="166" width="380" height="12" rx="4" fill="#e4e4e7"/>
+    <rect x="48" y="206" width="140" height="28" rx="6" fill="${accent}" fill-opacity="0.14"/>
+    <text x="64" y="225" font-family="-apple-system, PingFang SC, sans-serif" font-size="12" font-weight="600" fill="${accent}">本地离线预览图</text>
+  </svg>`;
+  return `data:image/svg+xml;charset=utf-8,${encodeURIComponent(svg)}`;
+}
+
+// Lazy-initialized in-memory preview store (only active when ?preview=1 outside Tauri)
+let mockState: {
+  settings: AppSettings;
+  batches: ChatBatch[];
+  emptyMode: boolean;
+} | null = null;
+
+function getMockState() {
+  if (mockState) return mockState;
+  const now = Date.now();
+  const emptyMode =
+    typeof window !== "undefined" &&
+    new URLSearchParams(window.location.search).get("empty") === "1";
+
+  const b1: ChatBatch = {
+    id: "preview-b1",
+    title: "客户A 报价与合同讨论群",
+    created_at: new Date(now - 2 * 60 * 1000).toISOString(),
+    source_dir: null,
+    raw_text: "",
+    redacted: true,
+    include_ocr: true,
+    messages: [
+      {
+        id: "m1",
+        speaker: "陈明",
+        timestamp: "12:31",
+        content: "大家好，星辰科技这边的年度合作报价我刚整理好了。",
+        selected: true,
+        is_noise: false,
+      },
+      {
+        id: "m2",
+        speaker: "林婉",
+        timestamp: "12:32",
+        content: "收到",
+        selected: false,
+        is_noise: true,
+      },
+      {
+        id: "m3",
+        speaker: "周杰",
+        timestamp: "12:33",
+        content: "[动画表情]",
+        selected: false,
+        is_noise: true,
+      },
+      {
+        id: "m4",
+        speaker: "陈明",
+        timestamp: "12:34",
+        content: "核心诉求是把首期报价控制在 18.5万元 以内，验收后 15 个工作日付款。",
+        selected: true,
+        is_noise: false,
+      },
+      {
+        id: "m5",
+        speaker: "赵凯",
+        timestamp: "12:36",
+        content: "没问题，星辰科技法务联系人是王涛，手机号 13800138999，合同模板今天发他。",
+        selected: true,
+        is_noise: false,
+      },
+      {
+        id: "m6",
+        speaker: "孙悦",
+        timestamp: "12:38",
+        content: "提醒一下，部署方案里需要保留「代号白泽」模块，别写漏了。",
+        selected: true,
+        is_noise: false,
+      },
+      {
+        id: "m7",
+        speaker: "吴峰",
+        timestamp: "12:39",
+        content: "我把报价单截图发群里了，大家核对一下明细。",
+        selected: true,
+        is_noise: false,
+      },
+      {
+        id: "m8",
+        speaker: "郑敏",
+        timestamp: "12:41",
+        content: "确认无误，下午 3 点前可以定稿发出。",
+        selected: true,
+        is_noise: false,
+      },
+    ],
+    attachments: [
+      {
+        id: "att1",
+        file_name: "报价明细截图_v2.png",
+        path: "/mock/报价明细截图_v2.png",
+        kind: "image",
+        ocr_text:
+          "客户：星辰科技\n总价：18.5万元（含税 6%）\n对接人：王涛 13800138999\n备注：含代号白泽定制接口",
+        selected: true,
+      },
+      {
+        id: "att2",
+        file_name: "排期甘特图.png",
+        path: "/mock/排期甘特图.png",
+        kind: "image",
+        ocr_text: "Phase 1 交付：12月28日\nPhase 2 验收：1月15日",
+        selected: true,
+      },
+    ],
+    redaction_map: [
+      { placeholder: "[人物A]", original: "陈明", category: "person", excluded: false, hit_count: 2 },
+      { placeholder: "[人物B]", original: "王涛", category: "person", excluded: false, hit_count: 2 },
+      { placeholder: "[机构1]", original: "星辰科技", category: "org", excluded: false, hit_count: 3 },
+      { placeholder: "[金额1]", original: "18.5万元", category: "amount", excluded: false, hit_count: 2 },
+      { placeholder: "[手机1]", original: "13800138999", category: "phone", excluded: false, hit_count: 2 },
+    ],
+  };
+
+  const b2: ChatBatch = {
+    id: "preview-b2",
+    title: "客户A 报价与合同讨论群（续）",
+    created_at: new Date(now - 4 * 60 * 1000).toISOString(),
+    source_dir: null,
+    raw_text: "",
+    redacted: true,
+    include_ocr: false,
+    messages: [
+      {
+        id: "m21",
+        speaker: "陈明",
+        timestamp: "12:20",
+        content: "前面讨论的 SLA 响应时间要求是 2 小时内。",
+        selected: true,
+        is_noise: false,
+      },
+      {
+        id: "m22",
+        speaker: "林婉",
+        timestamp: "12:24",
+        content: "好的，已记入补充协议。",
+        selected: true,
+        is_noise: false,
+      },
+    ],
+    attachments: [],
+    redaction_map: [
+      { placeholder: "[人物A]", original: "陈明", category: "person", excluded: false, hit_count: 1 },
+      { placeholder: "[人物C]", original: "林婉", category: "person", excluded: false, hit_count: 1 },
+    ],
+  };
+
+  const b3: ChatBatch = {
+    id: "preview-b3",
+    title: "研发周会 · Tauri 更新机制",
+    created_at: new Date(now - 26 * 3600 * 1000).toISOString(),
+    source_dir: null,
+    raw_text: "",
+    redacted: false,
+    include_ocr: false,
+    messages: [
+      {
+        id: "m31",
+        speaker: "李明",
+        timestamp: "19:10",
+        content: "这周把应用内自动更新的签名校验接通了，不再跳浏览器下载。",
+        selected: true,
+        is_noise: false,
+      },
+      {
+        id: "m32",
+        speaker: "周杰",
+        timestamp: "19:14",
+        content: "赞！顺便把 Windows 的快捷键文案也同步修掉。",
+        selected: true,
+        is_noise: false,
+      },
+    ],
+    attachments: [],
+    redaction_map: [],
+  };
+
+  mockState = {
+    emptyMode,
+    settings: {
+      auto_copy_markdown: true,
+      auto_redact_on_import: true,
+      auto_ocr_images: true,
+      popup_on_import: false,
+      default_format: "markdown",
+      redact_speakers: true,
+      custom_redact_terms: ["代号白泽"],
+      auto_install_skill: true,
+      auto_check_updates: true,
+      history_retention_days: 30,
+      close_to_tray: true,
+      theme: "light",
+    },
+    batches: emptyMode ? [] : [b1, b2, b3],
+  };
+  return mockState;
+}
+
+function mockApplyRedact(text: string, batch: ChatBatch): string {
+  if (!batch.redacted) return text;
+  let out = text;
+  const active = batch.redaction_map
+    .filter((e) => !e.excluded)
+    .sort((a, b) => b.original.length - a.original.length);
+  for (const e of active) {
+    out = out.split(e.original).join(e.placeholder);
+  }
+  return out;
+}
+
+function mockRender(batch: ChatBatch, fmt: OutputFormat): [string, number] {
+  const selMsgs = batch.messages.filter((m) => m.selected);
+  const selAtts = batch.attachments.filter((a) => a.selected);
+  const title = mockApplyRedact(batch.title, batch);
+  let out = "";
+  if (fmt === "markdown") {
+    const parts: string[] = [];
+    parts.push(
+      `# ${title}（2026-12-19 12:41）\n\n> 消息数：${selMsgs.length} 条｜附件：${selAtts.length} 个｜状态：${batch.redacted ? "已脱敏" : "原文"}`
+    );
+    if (selMsgs.length > 0) {
+      parts.push(
+        selMsgs
+          .map(
+            (m) =>
+              `**${mockApplyRedact(m.speaker ?? "消息", batch)}** \`${m.timestamp ?? ""}\`\n${mockApplyRedact(m.content, batch)}`
+          )
+          .join("\n\n")
+      );
+    }
+    const ocrs = selAtts.filter((a) => a.kind === "image" && a.ocr_text);
+    if (batch.include_ocr && ocrs.length > 0) {
+      parts.push(
+        `### 图片文字识别（OCR）\n\n` +
+          ocrs
+            .map(
+              (a) =>
+                `> **[图片 OCR · ${mockApplyRedact(a.file_name, batch)}]**\n> ${mockApplyRedact(a.ocr_text ?? "", batch).replace(/\n/g, "\n> ")}`
+            )
+            .join("\n\n")
+      );
+    }
+    if (selAtts.length > 0) {
+      parts.push(
+        `---\n\n### 附件（本地路径）\n` +
+          selAtts.map((a) => `- [图片] \`~/Library/Application Support/WeChatRelay/${a.file_name}\``).join("\n")
+      );
+    }
+    out = parts.join("\n\n");
+  } else if (fmt === "xml") {
+    out =
+      `<wechat_context title="${title}" redacted="${batch.redacted}">\n  <messages>\n` +
+      selMsgs
+        .map(
+          (m) =>
+            `    <message speaker="${mockApplyRedact(m.speaker ?? "", batch)}" time="${m.timestamp ?? ""}">${mockApplyRedact(m.content, batch)}</message>`
+        )
+        .join("\n") +
+      `\n  </messages>\n</wechat_context>`;
+  } else {
+    out = selMsgs
+      .map(
+        (m) =>
+          `[${m.timestamp ?? ""}] ${mockApplyRedact(m.speaker ?? "", batch)}: ${mockApplyRedact(m.content, batch)}`
+      )
+      .join("\n");
+  }
+  const tokens = Math.max(40, Math.round(out.length * 0.65));
+  return [out, tokens];
+}
+
+function mockOutcome(batch: ChatBatch): ImportOutcome {
+  const [rendered, tokens] = mockRender(batch, "markdown");
+  return {
+    batch: structuredClone(batch),
+    rendered_output: rendered,
+    copied_to_clipboard: true,
+    summary_line: `已同步（约 ${tokens} tokens · ${batch.redacted ? "已脱敏" : "原文"}）`,
+    estimated_tokens: tokens,
+  };
+}
+
+async function mockInvoke<T>(cmd: string, args: Record<string, unknown> = {}): Promise<T> {
+  const st = getMockState();
+  switch (cmd) {
+    case "get_settings":
+      return structuredClone(st.settings) as T;
+    case "save_settings":
+      st.settings = { ...st.settings, ...(args.settings as AppSettings) };
+      return undefined as T;
+    case "set_window_theme":
+      st.settings.theme = args.theme as AppSettings["theme"];
+      return undefined as T;
+    case "list_batches": {
+      const limit = Number(args.limit ?? 30);
+      const list: BatchSummary[] = st.batches.slice(0, limit).map((b) => {
+        const [r, tok] = mockRender(b, "markdown");
+        return {
+          id: b.id,
+          title: b.title,
+          created_at: b.created_at,
+          message_count: b.messages.length,
+          selected_count: b.messages.filter((m) => m.selected).length,
+          attachment_count: b.attachments.length,
+          selected_attachment_count: b.attachments.filter((a) => a.selected).length,
+          redacted: b.redacted,
+          char_count: r.length,
+          estimated_tokens: tok,
+        };
+      });
+      return list as T;
+    }
+    case "count_batches":
+      return st.batches.length as T;
+    case "get_batch": {
+      const b = st.batches.find((x) => x.id === args.batchId);
+      if (!b) throw new Error("未找到批次");
+      return structuredClone(b) as T;
+    }
+    case "render_output": {
+      const b = st.batches.find((x) => x.id === args.batchId);
+      if (!b) throw new Error("未找到批次");
+      return mockRender(b, (args.format as OutputFormat) ?? "markdown") as T;
+    }
+    case "copy_rendered": {
+      const b = st.batches.find((x) => x.id === args.batchId);
+      if (!b) throw new Error("未找到批次");
+      const [r] = mockRender(b, (args.format as OutputFormat) ?? "markdown");
+      return r as T;
+    }
+    case "copy_text":
+      return undefined as T;
+    case "read_attachment_preview": {
+      const p = String(args.path ?? "");
+      if (p.includes("甘特图")) {
+        return makeSampleSvgDataUrl("排期甘特图（Phase 1 / Phase 2）", "#16a34a") as T;
+      }
+      return makeSampleSvgDataUrl("星辰科技 · 报价明细截图 v2", "#2563eb") as T;
+    }
+    case "set_redacted": {
+      const b = st.batches.find((x) => x.id === args.batchId)!;
+      b.redacted = Boolean(args.redacted);
+      return mockOutcome(b) as T;
+    }
+    case "toggle_redaction_entry": {
+      const b = st.batches.find((x) => x.id === args.batchId)!;
+      const e = b.redaction_map.find((x) => x.placeholder === args.placeholder);
+      if (e) e.excluded = Boolean(args.excluded);
+      return mockOutcome(b) as T;
+    }
+    case "add_custom_redact_term": {
+      const term = String(args.term ?? "").trim();
+      if (term && !st.settings.custom_redact_terms.includes(term)) {
+        st.settings.custom_redact_terms.push(term);
+      }
+      const b = st.batches.find((x) => x.id === args.batchId);
+      if (!b) return null as T;
+      if (!b.redaction_map.some((e) => e.original === term)) {
+        const idx = b.redaction_map.filter((e) => e.placeholder.startsWith("[词条")).length + 1;
+        b.redaction_map.push({
+          placeholder: `[词条${idx}]`,
+          original: term,
+          category: "custom",
+          excluded: false,
+          hit_count: 1,
+        });
+      }
+      b.redacted = true;
+      return mockOutcome(b) as T;
+    }
+    case "set_message_selected": {
+      const b = st.batches.find((x) => x.id === args.batchId)!;
+      const m = b.messages.find((x) => x.id === args.messageId);
+      if (m) m.selected = Boolean(args.selected);
+      return mockOutcome(b) as T;
+    }
+    case "set_messages_selected_bulk": {
+      const b = st.batches.find((x) => x.id === args.batchId)!;
+      const updates = (args.updates as [string, boolean][]) ?? [];
+      const map = new Map(updates);
+      for (const m of b.messages) {
+        if (map.has(m.id)) m.selected = Boolean(map.get(m.id));
+      }
+      return mockOutcome(b) as T;
+    }
+    case "set_attachment_selected": {
+      const b = st.batches.find((x) => x.id === args.batchId)!;
+      const a = b.attachments.find((x) => x.id === args.attachmentId);
+      if (a) a.selected = Boolean(args.selected);
+      return mockOutcome(b) as T;
+    }
+    case "set_attachments_selected_bulk": {
+      const b = st.batches.find((x) => x.id === args.batchId)!;
+      for (const a of b.attachments) a.selected = Boolean(args.selected);
+      return mockOutcome(b) as T;
+    }
+    case "rename_batch": {
+      const b = st.batches.find((x) => x.id === args.batchId)!;
+      b.title = String(args.newTitle ?? b.title);
+      return structuredClone(b) as T;
+    }
+    case "delete_batch": {
+      st.batches = st.batches.filter((x) => x.id !== args.batchId);
+      return undefined as T;
+    }
+    case "merge_batches_detailed":
+    case "merge_batches_multi": {
+      const ids: string[] =
+        cmd === "merge_batches_multi"
+          ? ((args.batchIds as string[]) ?? [])
+          : [String(args.targetId), String(args.sourceId)];
+      const picked = st.batches.filter((b) => ids.includes(b.id));
+      if (picked.length < 2) throw new Error("请至少选择 2 个批次");
+      const target = picked[0];
+      for (let i = 1; i < picked.length; i++) {
+        target.messages = [...picked[i].messages, ...target.messages];
+        st.batches = st.batches.filter((x) => x.id !== picked[i].id);
+      }
+      const res: MergeOutcome = {
+        outcome: mockOutcome(target),
+        deduplicated_count: 0,
+        reordered: true,
+      };
+      return res as T;
+    }
+    case "restore_clipboard": {
+      const b = st.batches.find((x) => x.id === args.batchId) ?? st.batches[0];
+      const res: ClipboardRestoreResult = {
+        batch_id: b?.id ?? "",
+        batch_title: b?.title ?? "",
+        restored_text: "已与陈明沟通，星辰科技接受 18.5万元 报价。",
+        replaced_count: 3,
+        remaining_placeholders: [],
+      };
+      return res as T;
+    }
+    case "restore_text_detailed": {
+      const b = st.batches.find((x) => x.id === args.batchId)!;
+      let text = String(args.text ?? "");
+      let count = 0;
+      for (const e of b.redaction_map) {
+        if (text.includes(e.placeholder)) {
+          text = text.split(e.placeholder).join(e.original);
+          count++;
+        }
+      }
+      const res: RestoreResult = {
+        restored_text: text,
+        replaced_count: count,
+        remaining_placeholders: [],
+      };
+      return res as T;
+    }
+    case "check_cli_status": {
+      const res: CliInstallStatus = {
+        in_path: true,
+        resolved_path: "/usr/local/bin/wechat-relay",
+        bundled_path: null,
+        installed_path: "/usr/local/bin/wechat-relay",
+        local_bin_in_path: true,
+        path_hint: null,
+      };
+      return res as T;
+    }
+    case "check_skill_status": {
+      const res: SkillStatusReport = {
+        current_version: "0.2.1",
+        files: [
+          {
+            path: "/Users/wuming/.agents/skills/wechat-relay/SKILL.md",
+            installed: true,
+            version: "0.2.1",
+            user_modified: false,
+          },
+        ],
+      };
+      return res as T;
+    }
+    case "get_update_status":
+      return { kind: "idle" } as UpdateStatus as T;
+    case "pick_import_files":
+      return [] as T;
+    default:
+      return undefined as T;
+  }
+}
+
+export async function invokeCmd<T>(cmd: string, args?: Record<string, unknown>): Promise<T> {
+  if (isPreviewMockEnabled()) {
+    return mockInvoke<T>(cmd, args);
+  }
+  return tauriInvoke<T>(cmd, args);
+}
+
+export async function listenEvent<T>(
+  event: string,
+  handler: (event: { payload: T }) => void
+): Promise<UnlistenFn> {
+  if (!isTauriRuntime) {
+    return () => {};
+  }
+  return tauriListen<T>(event, handler);
+}
+
+export async function listenDragDrop(
+  handler: (event: { payload: { type: string; paths?: string[] } }) => void
+): Promise<UnlistenFn> {
+  if (!isTauriRuntime) {
+    return () => {};
+  }
+  return getCurrentWebview().onDragDropEvent(handler as never);
+}

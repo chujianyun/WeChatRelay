@@ -1,7 +1,4 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { invoke } from "@tauri-apps/api/core";
-import { listen } from "@tauri-apps/api/event";
-import { getCurrentWebview } from "@tauri-apps/api/webview";
 import {
   AlertTriangle,
   ArrowUpCircle,
@@ -14,13 +11,17 @@ import {
   FileText,
   FolderOpen,
   HelpCircle,
+  Image as ImageIcon,
   Layers,
   Moon,
   MoreHorizontal,
+  PanelLeftClose,
+  PanelLeftOpen,
   Pencil,
   Plus,
   RefreshCw,
   RotateCcw,
+  Search,
   Settings,
   Shield,
   Sparkles,
@@ -32,6 +33,7 @@ import {
 } from "lucide-react";
 import type {
   AppSettings,
+  AttachmentItem,
   BatchSummary,
   ChatBatch,
   CliInstallStatus,
@@ -51,6 +53,14 @@ import type {
   UpdateStatus,
 } from "./types";
 import { FeedbackModal } from "./FeedbackModal";
+import { PreviewPane, type PreviewMode } from "./components/PreviewPane";
+import { invokeCmd, listenDragDrop, listenEvent } from "./tauriBridge";
+import {
+  formatBatchTime,
+  isMacPlatform,
+  isTauriRuntime,
+  SHORTCUTS,
+} from "./utils/platform";
 import pkgJson from "../package.json";
 
 interface ContextMenuState {
@@ -62,6 +72,7 @@ interface ContextMenuState {
 
 type ConfirmDialogState =
   | { kind: "delete-batch"; batch: BatchSummary }
+  | { kind: "delete-multi"; ids: string[] }
   | { kind: "clear-all" }
   | null;
 
@@ -71,47 +82,18 @@ interface SelectionPopoverState {
   y: number;
 }
 
-function escapeRegExp(s: string): string {
-  return s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+interface PlaceholderPopoverState {
+  entry: RedactionEntry;
+  x: number;
+  y: number;
 }
 
-function renderHighlightedPreview(
-  text: string,
-  redacted: boolean,
-  entries: RedactionEntry[]
-) {
-  if (!redacted || !text) {
-    return text;
-  }
-  const active = entries.filter((e) => !e.excluded && e.placeholder.trim().length > 0);
-  if (active.length === 0) {
-    return text;
-  }
-  const byPlaceholder = new Map<string, RedactionEntry>();
-  for (const e of active) {
-    byPlaceholder.set(e.placeholder, e);
-  }
-  const pattern = active
-    .map((e) => escapeRegExp(e.placeholder))
-    .sort((a, b) => b.length - a.length)
-    .join("|");
-  if (!pattern) return text;
-
-  const regex = new RegExp(`(${pattern})`, "g");
-  const parts = text.split(regex);
-  return parts.map((part, idx) => {
-    const entry = byPlaceholder.get(part);
-    if (!entry) return part;
-    return (
-      <mark
-        key={`${idx}-${part}`}
-        className="placeholder-mark"
-        title={`原词：${entry.original}`}
-      >
-        {part}
-      </mark>
-    );
-  });
+interface ToastItem {
+  id: number;
+  message: string;
+  kind: "ok" | "warn" | "err";
+  actionLabel?: string;
+  onAction?: () => void;
 }
 
 function formatRelativeSeconds(sec: number): string {
@@ -141,19 +123,73 @@ function applyDomTheme(mode: ThemeMode): "light" | "dark" {
   return resolved;
 }
 
+function renderRestoredHighlights(
+  restoredText: string,
+  entries: RedactionEntry[]
+) {
+  if (!restoredText) return null;
+  const originals = entries
+    .filter((e) => !e.excluded && e.original.trim().length > 0)
+    .map((e) => e.original)
+    .sort((a, b) => b.length - a.length);
+  if (originals.length === 0) return restoredText;
+  const escaped = originals.map((s) => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"));
+  const regex = new RegExp(`(${escaped.join("|")})`, "g");
+  const set = new Set(originals);
+  return restoredText.split(regex).map((part, idx) =>
+    set.has(part) ? (
+      <span key={`${idx}-${part}`} className="restored-word">
+        {part}
+      </span>
+    ) : (
+      part
+    )
+  );
+}
+
 const RELEASES_PAGE_URL = "https://relay.wumingai.xyz/releases/";
+const NARROW_BREAKPOINT = 900;
 
 export default function App() {
   const [batches, setBatches] = useState<BatchSummary[]>([]);
+  const [totalBatchCount, setTotalBatchCount] = useState<number>(0);
+  const [batchLimit, setBatchLimit] = useState<number>(30);
   const [activeBatch, setActiveBatch] = useState<ChatBatch | null>(null);
   const [format, setFormat] = useState<OutputFormat>("markdown");
   const [rendered, setRendered] = useState("");
   const [tokens, setTokens] = useState(0);
-  const [statusMsg, setStatusMsg] = useState(
-    "就绪：微信多选转发到 WeChatRelay，或拖入 .zip / .txt / .md 文件"
-  );
 
-  // Restore states
+  // Default to "preview" per user preference
+  const [previewMode, setPreviewMode] = useState<PreviewMode>("preview");
+
+  // Layout states: collapsible sidebar, draggable split, narrow tab mode
+  const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
+  const [leftPanePct, setLeftPanePct] = useState<number>(() => {
+    try {
+      const saved = Number(localStorage.getItem("wr-left-pane-pct"));
+      if (saved >= 28 && saved <= 72) return saved;
+    } catch {
+      // ignore
+    }
+    return 50;
+  });
+  const [isDraggingSplit, setIsDraggingSplit] = useState(false);
+  const [isNarrow, setIsNarrow] = useState<boolean>(
+    () => typeof window !== "undefined" && window.innerWidth <= NARROW_BREAKPOINT
+  );
+  const [narrowPane, setNarrowPane] = useState<"left" | "right">("left");
+
+  // Sidebar search & multi-select mode
+  const [batchSearch, setBatchSearch] = useState("");
+  const [multiMode, setMultiMode] = useState(false);
+  const [multiSelectedIds, setMultiSelectedIds] = useState<string[]>([]);
+
+  // Inline title rename
+  const [inlineRenaming, setInlineRenaming] = useState(false);
+  const [inlineRenameValue, setInlineRenameValue] = useState("");
+  const inlineRenameRef = useRef<HTMLInputElement | null>(null);
+
+  // Restore states (auto-reset on batch switch)
   const [manualRestoreOpen, setManualRestoreOpen] = useState(false);
   const [restoreInput, setRestoreInput] = useState("");
   const [restoreOutput, setRestoreOutput] = useState("");
@@ -162,11 +198,22 @@ export default function App() {
   const [clipRestoreBanner, setClipRestoreBanner] =
     useState<ClipboardRestoreResult | null>(null);
 
-  // Filters & selection quick-redact
+  // Left pane filters, Shift range select, speaker overflow dropdown
   const [speakerFilter, setSpeakerFilter] = useState<string>("all");
+  const [moreSpeakersOpen, setMoreSpeakersOpen] = useState(false);
+  const [msgSearch, setMsgSearch] = useState("");
   const [showNoise, setShowNoise] = useState(false);
+  const lastCheckedIdxRef = useRef<number | null>(null);
+
+  // Popovers (selection quick-redact & placeholder white-box inspection)
   const [selectionPopover, setSelectionPopover] =
     useState<SelectionPopoverState | null>(null);
+  const [placeholderPopover, setPlaceholderPopover] =
+    useState<PlaceholderPopoverState | null>(null);
+
+  // Attachment previews cache & lightbox
+  const [thumbCache, setThumbCache] = useState<Record<string, string>>({});
+  const [lightboxAtt, setLightboxAtt] = useState<AttachmentItem | null>(null);
 
   // Continuous forward merge suggestion
   const [dismissedMergePair, setDismissedMergePair] = useState<string | null>(null);
@@ -184,7 +231,7 @@ export default function App() {
   const [ocrRunning, setOcrRunning] = useState(false);
   const [ocrProgress, setOcrProgress] = useState<OcrProgressPayload | null>(null);
 
-  // Theme & in-app auto-updater
+  // Theme & updater
   const [themeMode, setThemeMode] = useState<ThemeMode>(() => {
     try {
       const saved = localStorage.getItem("wr-theme");
@@ -201,7 +248,7 @@ export default function App() {
   const [updateBannerDismissed, setUpdateBannerDismissed] = useState(false);
   const [installingUpdate, setInstallingUpdate] = useState(false);
 
-  // UI flags & modals
+  // UI flags, modals & toasts
   const [copiedFlag, setCopiedFlag] = useState(false);
   const [feedbackOpen, setFeedbackOpen] = useState(false);
   const [inboxErrors, setInboxErrors] = useState<InboxImportError[]>([]);
@@ -209,36 +256,81 @@ export default function App() {
   const [isDragOver, setIsDragOver] = useState(false);
   const [contextMenu, setContextMenu] = useState<ContextMenuState | null>(null);
   const [confirmDialog, setConfirmDialog] = useState<ConfirmDialogState>(null);
-  const [renameTarget, setRenameTarget] = useState<{
-    id: string;
-    title: string;
-  } | null>(null);
+  const [renameTarget, setRenameTarget] = useState<{ id: string; title: string } | null>(
+    null
+  );
   const renameInputRef = useRef<HTMLInputElement | null>(null);
+  const workspaceRef = useRef<HTMLDivElement | null>(null);
+
+  const [toasts, setToasts] = useState<ToastItem[]>([]);
+  const toastSeqRef = useRef(0);
 
   const formatRef = useRef(format);
   formatRef.current = format;
   const activeBatchRef = useRef(activeBatch);
   activeBatchRef.current = activeBatch;
+  const batchLimitRef = useRef(batchLimit);
+  batchLimitRef.current = batchLimit;
+
+  const pushToast = useCallback(
+    (
+      message: string,
+      kind: ToastItem["kind"] = "ok",
+      action?: { label: string; onClick: () => void }
+    ) => {
+      const id = ++toastSeqRef.current;
+      const item: ToastItem = {
+        id,
+        message,
+        kind,
+        actionLabel: action?.label,
+        onAction: action?.onClick,
+      };
+      setToasts((prev) => [...prev.slice(-2), item]);
+      window.setTimeout(() => {
+        setToasts((prev) => prev.filter((t) => t.id !== id));
+      }, action ? 4500 : 2800);
+    },
+    []
+  );
+
+  const dismissToast = useCallback((id: number) => {
+    setToasts((prev) => prev.filter((t) => t.id !== id));
+  }, []);
 
   const loadBatch = useCallback(async (batchId: string, fmt: OutputFormat) => {
-    const batch = await invoke<ChatBatch>("get_batch", { batchId });
-    const [out, est] = await invoke<[string, number]>("render_output", {
+    const batch = await invokeCmd<ChatBatch>("get_batch", { batchId });
+    const [out, est] = await invokeCmd<[string, number]>("render_output", {
       batchId,
       format: fmt,
     });
     setActiveBatch(batch);
     setRendered(out);
     setTokens(est);
+    // Fix #2: Always clear restore states & popovers when switching batch
+    setClipRestoreBanner(null);
+    setRestoreInput("");
+    setRestoreOutput("");
     setRestoreRemaining([]);
     setSpeakerFilter("all");
+    setMoreSpeakersOpen(false);
+    setMsgSearch("");
     setShowNoise(false);
     setSelectionPopover(null);
+    setPlaceholderPopover(null);
+    setInlineRenaming(false);
+    lastCheckedIdxRef.current = null;
   }, []);
 
   const refreshList = useCallback(
-    async (selectId?: string) => {
-      const list = await invoke<BatchSummary[]>("list_batches", { limit: 30 });
+    async (selectId?: string, overrideLimit?: number) => {
+      const lim = overrideLimit ?? batchLimitRef.current;
+      const [list, total] = await Promise.all([
+        invokeCmd<BatchSummary[]>("list_batches", { limit: lim }),
+        invokeCmd<number>("count_batches").catch(() => 0),
+      ]);
       setBatches(list);
+      setTotalBatchCount(Math.max(total, list.length));
       const currentId = activeBatchRef.current?.id;
       const targetId =
         selectId ??
@@ -257,8 +349,8 @@ export default function App() {
   const refreshCliAndSkillStatus = useCallback(async () => {
     try {
       const [cli, skill] = await Promise.all([
-        invoke<CliInstallStatus>("check_cli_status"),
-        invoke<SkillStatusReport>("check_skill_status"),
+        invokeCmd<CliInstallStatus>("check_cli_status"),
+        invokeCmd<SkillStatusReport>("check_skill_status"),
       ]);
       setCliStatus(cli);
       setSkillStatus(skill);
@@ -268,23 +360,93 @@ export default function App() {
   }, []);
 
   const syncOutcome = useCallback(
-    async (outcome: ImportOutcome, customStatus?: string) => {
+    async (
+      outcome: ImportOutcome,
+      toastMessage?: string,
+      toastKind: ToastItem["kind"] = "ok"
+    ) => {
       setActiveBatch(outcome.batch);
       if (formatRef.current === (settings?.default_format ?? "markdown")) {
         setRendered(outcome.rendered_output);
         setTokens(outcome.estimated_tokens);
       } else {
-        const [out, est] = await invoke<[string, number]>("render_output", {
+        const [out, est] = await invokeCmd<[string, number]>("render_output", {
           batchId: outcome.batch.id,
           format: formatRef.current,
         });
         setRendered(out);
         setTokens(est);
       }
-      setStatusMsg(customStatus ?? outcome.summary_line);
+      if (toastMessage) {
+        pushToast(toastMessage, toastKind);
+      }
     },
-    [settings?.default_format]
+    [pushToast, settings?.default_format]
   );
+
+  // Track narrow window resize & auto-collapse sidebar on narrow screens for maximum breathing room
+  useEffect(() => {
+    const onResize = () => {
+      const narrow = window.innerWidth <= NARROW_BREAKPOINT;
+      setIsNarrow((prev) => {
+        if (!prev && narrow) setSidebarCollapsed(true);
+        if (prev && !narrow) setSidebarCollapsed(false);
+        return narrow;
+      });
+    };
+    if (window.innerWidth <= NARROW_BREAKPOINT) {
+      setSidebarCollapsed(true);
+    }
+    window.addEventListener("resize", onResize);
+    return () => window.removeEventListener("resize", onResize);
+  }, []);
+
+  // Draggable split pane mouse handlers
+  useEffect(() => {
+    if (!isDraggingSplit) return;
+    const onMove = (e: MouseEvent) => {
+      const el = workspaceRef.current;
+      if (!el) return;
+      const rect = el.getBoundingClientRect();
+      if (rect.width <= 0) return;
+      const pct = Math.min(72, Math.max(28, ((e.clientX - rect.left) / rect.width) * 100));
+      setLeftPanePct(pct);
+    };
+    const onUp = () => {
+      setIsDraggingSplit(false);
+      try {
+        localStorage.setItem("wr-left-pane-pct", String(Math.round(leftPanePct)));
+      } catch {
+        // ignore
+      }
+    };
+    window.addEventListener("mousemove", onMove);
+    window.addEventListener("mouseup", onUp);
+    return () => {
+      window.removeEventListener("mousemove", onMove);
+      window.removeEventListener("mouseup", onUp);
+    };
+  }, [isDraggingSplit, leftPanePct]);
+
+  // Load image attachment thumbnails asynchronously for active batch
+  useEffect(() => {
+    if (!activeBatch) return;
+    const imgAtts = activeBatch.attachments.filter((a) => a.kind === "image");
+    for (const att of imgAtts) {
+      if (thumbCache[att.path]) continue;
+      void invokeCmd<string>("read_attachment_preview", { path: att.path })
+        .then((dataUrl) => {
+          if (dataUrl) {
+            setThumbCache((prev) =>
+              prev[att.path] ? prev : { ...prev, [att.path]: dataUrl }
+            );
+          }
+        })
+        .catch(() => {
+          // ignore unreadable thumbnails
+        });
+    }
+  }, [activeBatch, thumbCache]);
 
   // Sync DOM theme & listen to OS theme changes when in "system" mode
   useEffect(() => {
@@ -302,7 +464,7 @@ export default function App() {
       const resolved = applyDomTheme(next);
       setResolvedTheme(resolved);
       try {
-        await invoke("set_window_theme", { theme: next });
+        await invokeCmd("set_window_theme", { theme: next });
         setSettings((prev) => (prev ? { ...prev, theme: next } : prev));
         const label =
           next === "system"
@@ -310,12 +472,12 @@ export default function App() {
             : next === "dark"
               ? "深色模式"
               : "浅色模式";
-        setStatusMsg(`外观主题已切换为：${label}`);
+        pushToast(`外观主题已切换为：${label}`);
       } catch (e) {
-        setStatusMsg(`切换主题失败：${String(e)}`);
+        pushToast(`切换主题失败：${String(e)}`, "err");
       }
     },
-    []
+    [pushToast]
   );
 
   const handleToggleLightDark = useCallback(() => {
@@ -323,19 +485,24 @@ export default function App() {
     void handleSetTheme(next);
   }, [handleSetTheme, resolvedTheme]);
 
+  // Initial load & Tauri event listeners
   useEffect(() => {
-    void invoke<AppSettings>("get_settings").then((s) => {
-      setSettings(s);
-      setFormat(s.default_format);
-      if (s.theme) {
-        setThemeMode(s.theme);
-        setResolvedTheme(applyDomTheme(s.theme));
-      }
-    });
+    void invokeCmd<AppSettings>("get_settings")
+      .then((s) => {
+        if (!s) return;
+        setSettings(s);
+        setFormat(s.default_format);
+        if (s.theme) {
+          setThemeMode(s.theme);
+          setResolvedTheme(applyDomTheme(s.theme));
+        }
+      })
+      .catch(() => {});
     void refreshList();
     void refreshCliAndSkillStatus();
-    void invoke<UpdateStatus>("get_update_status")
+    void invokeCmd<UpdateStatus>("get_update_status")
       .then((st) => {
+        if (!st) return;
         setUpdateStatus(st);
         if (st.kind === "ready_to_install" || st.kind === "downloading") {
           setUpdateBannerDismissed(false);
@@ -343,20 +510,21 @@ export default function App() {
       })
       .catch(() => {});
 
-    const unlistenImport = listen<ImportOutcome>("inbox-imported", (event) => {
+    const unlistenImport = listenEvent<ImportOutcome>("inbox-imported", (event) => {
       const outcome = event.payload;
       setActiveBatch(outcome.batch);
       setRendered(outcome.rendered_output);
       setTokens(outcome.estimated_tokens);
-      setStatusMsg(outcome.summary_line);
+      pushToast(outcome.summary_line, "ok");
       void refreshList(outcome.batch.id);
     });
 
-    const unlistenInboxErr = listen<InboxImportError>("inbox-import-error", (event) => {
+    const unlistenInboxErr = listenEvent<InboxImportError>("inbox-import-error", (event) => {
       setInboxErrors((prev) => [event.payload, ...prev].slice(0, 5));
+      pushToast(`导入失败：${event.payload.file_name}`, "err");
     });
 
-    const unlistenUpdateStatus = listen<UpdateStatus>("app-update-status", (event) => {
+    const unlistenUpdateStatus = listenEvent<UpdateStatus>("app-update-status", (event) => {
       const st = event.payload;
       setUpdateStatus(st);
       if (
@@ -368,53 +536,51 @@ export default function App() {
       }
     });
 
-    const unlistenOcrProgress = listen<OcrProgressPayload>("ocr-progress", (event) => {
+    const unlistenOcrProgress = listenEvent<OcrProgressPayload>("ocr-progress", (event) => {
       setOcrRunning(true);
       setOcrProgress(event.payload);
-      setStatusMsg(
-        `后台离线 OCR（${event.payload.done}/${event.payload.total}）：${event.payload.current_file}`
-      );
     });
 
-    const unlistenOcrFinished = listen<ImportOutcome>("ocr-finished", (event) => {
+    const unlistenOcrFinished = listenEvent<ImportOutcome>("ocr-finished", (event) => {
       setOcrRunning(false);
       setOcrProgress(null);
       const outcome = event.payload;
       if (activeBatchRef.current?.id === outcome.batch.id) {
         void syncOutcome(outcome, `离线 OCR 完成 · ${outcome.summary_line}`);
       } else {
-        setStatusMsg(`后台离线 OCR 完成 · ${outcome.summary_line}`);
+        pushToast(`后台离线 OCR 完成 · ${outcome.summary_line}`);
       }
       void refreshList();
     });
 
-    const unlistenOcrError = listen<OcrErrorPayload>("ocr-error", (event) => {
+    const unlistenOcrError = listenEvent<OcrErrorPayload>("ocr-error", (event) => {
       setOcrRunning(false);
       setOcrProgress(null);
-      setStatusMsg(`OCR 提示：${event.payload.error}`);
+      pushToast(`OCR 提示：${event.payload.error}`, "warn");
       if (activeBatchRef.current?.id === event.payload.batch_id) {
         void loadBatch(event.payload.batch_id, formatRef.current);
       }
     });
 
-    const unlistenSettings = listen<AppSettings>("settings-updated", (event) => {
+    const unlistenSettings = listenEvent<AppSettings>("settings-updated", (event) => {
       setSettings(event.payload);
     });
 
-    const unlistenClipRestored = listen<ClipboardRestoreResult>(
+    const unlistenClipRestored = listenEvent<ClipboardRestoreResult>(
       "clipboard-restored",
       (event) => {
         const res = event.payload;
         setClipRestoreBanner(res);
-        setStatusMsg(
+        pushToast(
           res.replaced_count > 0
             ? `托盘一键还原完成：替换 ${res.replaced_count} 处并写回剪贴板（匹配「${res.batch_title}」）`
-            : "剪贴板中未检测到可还原的脱敏占位符"
+            : "剪贴板中未检测到可还原的脱敏占位符",
+          res.replaced_count > 0 ? "ok" : "warn"
         );
       }
     );
 
-    const unlistenDragDrop = getCurrentWebview().onDragDropEvent((event) => {
+    const unlistenDragDrop = listenDragDrop((event) => {
       const payload = event.payload;
       if (payload.type === "enter" || payload.type === "over") {
         setIsDragOver(true);
@@ -426,14 +592,14 @@ export default function App() {
         if (paths.length > 0) {
           void (async () => {
             try {
-              const outcome = await invoke<ImportOutcome>("import_paths", { paths });
+              const outcome = await invokeCmd<ImportOutcome>("import_paths", { paths });
               setActiveBatch(outcome.batch);
               setRendered(outcome.rendered_output);
               setTokens(outcome.estimated_tokens);
-              setStatusMsg(`已拖入导入 · ${outcome.summary_line}`);
+              pushToast(`已拖入导入 · ${outcome.summary_line}`);
               await refreshList(outcome.batch.id);
             } catch (e) {
-              setStatusMsg(`拖入导入失败：${String(e)}`);
+              pushToast(`拖入导入失败：${String(e)}`, "err");
             }
           })();
         }
@@ -451,14 +617,45 @@ export default function App() {
       void unlistenClipRestored.then((fn) => fn());
       void unlistenDragDrop.then((fn) => fn());
     };
-  }, [loadBatch, refreshCliAndSkillStatus, refreshList, syncOutcome]);
+  }, [loadBatch, pushToast, refreshCliAndSkillStatus, refreshList, syncOutcome]);
 
+  // Global click-outside & selectionchange dismissal for popovers/menus
   useEffect(() => {
-    if (!contextMenu) return;
-    const close = () => setContextMenu(null);
-    window.addEventListener("click", close);
-    return () => window.removeEventListener("click", close);
-  }, [contextMenu]);
+    const onGlobalClick = (e: MouseEvent) => {
+      const target = e.target as HTMLElement | null;
+      if (contextMenu) setContextMenu(null);
+      if (
+        moreSpeakersOpen &&
+        !target?.closest(".dropdown-anchor")
+      ) {
+        setMoreSpeakersOpen(false);
+      }
+      if (
+        placeholderPopover &&
+        !target?.closest(".placeholder-popover") &&
+        !target?.closest(".placeholder-mark")
+      ) {
+        setPlaceholderPopover(null);
+      }
+      if (
+        selectionPopover &&
+        !target?.closest(".selection-popover")
+      ) {
+        const sel = window.getSelection()?.toString().trim() ?? "";
+        if (!sel) setSelectionPopover(null);
+      }
+    };
+    const onSelectionChange = () => {
+      const sel = window.getSelection()?.toString().trim() ?? "";
+      if (!sel) setSelectionPopover(null);
+    };
+    window.addEventListener("click", onGlobalClick);
+    document.addEventListener("selectionchange", onSelectionChange);
+    return () => {
+      window.removeEventListener("click", onGlobalClick);
+      document.removeEventListener("selectionchange", onSelectionChange);
+    };
+  }, [contextMenu, moreSpeakersOpen, placeholderPopover, selectionPopover]);
 
   useEffect(() => {
     if (renameTarget) {
@@ -466,51 +663,66 @@ export default function App() {
     }
   }, [renameTarget]);
 
+  useEffect(() => {
+    if (inlineRenaming) {
+      setTimeout(() => {
+        inlineRenameRef.current?.focus();
+        inlineRenameRef.current?.select();
+      }, 20);
+    }
+  }, [inlineRenaming]);
+
   const handleToggleRedact = useCallback(async () => {
     const current = activeBatchRef.current;
     if (!current) return;
-    const outcome = await invoke<ImportOutcome>("set_redacted", {
+    const nextRedacted = !current.redacted;
+    const outcome = await invokeCmd<ImportOutcome>("set_redacted", {
       batchId: current.id,
-      redacted: !current.redacted,
+      redacted: nextRedacted,
     });
-    await syncOutcome(outcome);
+    await syncOutcome(
+      outcome,
+      nextRedacted ? "已开启脱敏并同步剪贴板" : "已切回原文模式",
+      nextRedacted ? "ok" : "warn"
+    );
     await refreshList(outcome.batch.id);
   }, [refreshList, syncOutcome]);
 
   const handleCopy = useCallback(async () => {
     const current = activeBatchRef.current;
     if (!current) return;
-    const text = await invoke<string>("copy_rendered", {
+    const text = await invokeCmd<string>("copy_rendered", {
       batchId: current.id,
       format: formatRef.current,
     });
     setRendered(text);
     setCopiedFlag(true);
-    setStatusMsg(`已复制 ${formatRef.current.toUpperCase()} 到剪贴板`);
-    setTimeout(() => setCopiedFlag(false), 1200);
-  }, []);
+    pushToast(`已复制 ${formatRef.current.toUpperCase()} 到剪贴板，可直接粘贴给 AI`);
+    setTimeout(() => setCopiedFlag(false), 1400);
+  }, [pushToast]);
 
   const handleRestoreClipboard = useCallback(async () => {
     try {
-      const result = await invoke<ClipboardRestoreResult>("restore_clipboard", {
+      const result = await invokeCmd<ClipboardRestoreResult>("restore_clipboard", {
         batchId: activeBatchRef.current?.id ?? null,
       });
       setClipRestoreBanner(result);
       if (result.replaced_count > 0) {
         setRestoreCopiedFlag(true);
-        setStatusMsg(
+        pushToast(
           result.remaining_placeholders.length > 0
-            ? `已一键还原剪贴板 ${result.replaced_count} 处（仍有 ${result.remaining_placeholders.length} 个未识别占位符）`
-            : `已一键还原剪贴板 ${result.replaced_count} 处（0 处遗漏，可直接回微信 ⌘V）`
+            ? `已还原剪贴板 ${result.replaced_count} 处（仍有 ${result.remaining_placeholders.length} 个未识别占位符）`
+            : `已一键还原剪贴板 ${result.replaced_count} 处（0 处遗漏，可直接回微信 ${SHORTCUTS.paste}）`,
+          result.remaining_placeholders.length > 0 ? "warn" : "ok"
         );
         setTimeout(() => setRestoreCopiedFlag(false), 1500);
       } else {
-        setStatusMsg("剪贴板中未找到当前批次的脱敏占位符");
+        pushToast("剪贴板中未找到可还原的脱敏占位符", "warn");
       }
     } catch (e) {
-      setStatusMsg(`一键还原剪贴板失败：${String(e)}`);
+      pushToast(`一键还原剪贴板失败：${String(e)}`, "err");
     }
-  }, []);
+  }, [pushToast]);
 
   const handleFormatChange = useCallback(
     async (next: OutputFormat) => {
@@ -532,12 +744,28 @@ export default function App() {
 
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.key === "Escape") {
+        if (lightboxAtt) {
+          setLightboxAtt(null);
+          return;
+        }
+        if (placeholderPopover) {
+          setPlaceholderPopover(null);
+          return;
+        }
         if (selectionPopover) {
           setSelectionPopover(null);
           return;
         }
+        if (moreSpeakersOpen) {
+          setMoreSpeakersOpen(false);
+          return;
+        }
         if (contextMenu) {
           setContextMenu(null);
+          return;
+        }
+        if (inlineRenaming) {
+          setInlineRenaming(false);
           return;
         }
         if (renameTarget) {
@@ -560,7 +788,11 @@ export default function App() {
       }
 
       const hasModal =
-        settingsOpen || feedbackOpen || Boolean(confirmDialog) || Boolean(renameTarget);
+        settingsOpen ||
+        feedbackOpen ||
+        Boolean(confirmDialog) ||
+        Boolean(renameTarget) ||
+        Boolean(lightboxAtt);
       const mod = e.metaKey || e.ctrlKey;
 
       // Up / Down arrows to navigate history batches when not editing text
@@ -585,19 +817,15 @@ export default function App() {
 
       if (!mod) return;
 
-      // Cmd/Ctrl + , : toggle settings drawer
       if (e.key === ",") {
         e.preventDefault();
-        if (!settingsOpen) {
-          void refreshCliAndSkillStatus();
-        }
+        if (!settingsOpen) void refreshCliAndSkillStatus();
         setSettingsOpen((v) => !v);
         return;
       }
 
       if (hasModal) return;
 
-      // Cmd/Ctrl + 1/2/3 : switch output format
       if (!e.shiftKey && !e.altKey && !isEditableElement(e.target)) {
         if (e.key === "1") {
           e.preventDefault();
@@ -616,7 +844,6 @@ export default function App() {
         }
       }
 
-      // Cmd/Ctrl + Shift + R: toggle redaction
       if (e.shiftKey && e.key.toLowerCase() === "r") {
         if (activeBatchRef.current) {
           e.preventDefault();
@@ -625,14 +852,12 @@ export default function App() {
         return;
       }
 
-      // Cmd/Ctrl + Shift + V: one-click restore clipboard
       if (e.shiftKey && e.key.toLowerCase() === "v" && !isEditableElement(e.target)) {
         e.preventDefault();
         void handleRestoreClipboard();
         return;
       }
 
-      // Cmd/Ctrl + C (only when not in input/textarea and no selected text)
       if (!e.shiftKey && !e.altKey && e.key.toLowerCase() === "c") {
         if (isEditableElement(e.target)) return;
         const selection = window.getSelection()?.toString() ?? "";
@@ -644,7 +869,6 @@ export default function App() {
         return;
       }
 
-      // Cmd/Ctrl + Backspace: delete current batch (with confirmation)
       if (e.key === "Backspace") {
         if (isEditableElement(e.target)) return;
         const current = activeBatchRef.current;
@@ -669,7 +893,11 @@ export default function App() {
     handleFormatChange,
     handleRestoreClipboard,
     handleToggleRedact,
+    inlineRenaming,
+    lightboxAtt,
     loadBatch,
+    moreSpeakersOpen,
+    placeholderPopover,
     refreshCliAndSkillStatus,
     renameTarget,
     selectionPopover,
@@ -693,6 +921,12 @@ export default function App() {
     return { newest, previous, diffSec, pairKey };
   }, [activeBatch, batches, dismissedMergePair]);
 
+  const filteredBatches = useMemo(() => {
+    const q = batchSearch.trim().toLowerCase();
+    if (!q) return batches;
+    return batches.filter((b) => b.title.toLowerCase().includes(q));
+  }, [batchSearch, batches]);
+
   const speakers = useMemo(() => {
     if (!activeBatch) return [];
     const set = new Set<string>();
@@ -709,12 +943,17 @@ export default function App() {
 
   const visibleMessages = useMemo(() => {
     if (!activeBatch) return [];
+    const q = msgSearch.trim().toLowerCase();
     return activeBatch.messages.filter((m) => {
       if (!showNoise && m.is_noise) return false;
       if (speakerFilter !== "all" && m.speaker?.trim() !== speakerFilter) return false;
+      if (q) {
+        const hay = `${m.speaker ?? ""} ${m.content}`.toLowerCase();
+        if (!hay.includes(q)) return false;
+      }
       return true;
     });
-  }, [activeBatch, showNoise, speakerFilter]);
+  }, [activeBatch, msgSearch, showNoise, speakerFilter]);
 
   const selectedImageCount = useMemo(
     () =>
@@ -722,12 +961,37 @@ export default function App() {
     [activeBatch]
   );
 
-  const handleToggleMessage = async (msgId: string, selected: boolean) => {
+  // Message single / Shift-range selection (#8)
+  const handleMessageClickToggle = async (
+    idx: number,
+    msgId: string,
+    nextSelected: boolean,
+    shiftKey: boolean
+  ) => {
     if (!activeBatch) return;
-    const outcome = await invoke<ImportOutcome>("set_message_selected", {
+    if (shiftKey && lastCheckedIdxRef.current !== null) {
+      const start = Math.min(lastCheckedIdxRef.current, idx);
+      const end = Math.max(lastCheckedIdxRef.current, idx);
+      const updates: [string, boolean][] = visibleMessages
+        .slice(start, end + 1)
+        .map((m) => [m.id, nextSelected]);
+      lastCheckedIdxRef.current = idx;
+      const outcome = await invokeCmd<ImportOutcome>("set_messages_selected_bulk", {
+        batchId: activeBatch.id,
+        updates,
+      });
+      await syncOutcome(
+        outcome,
+        `已连续${nextSelected ? "勾选" : "取消"} ${updates.length} 条消息`
+      );
+      return;
+    }
+
+    lastCheckedIdxRef.current = idx;
+    const outcome = await invokeCmd<ImportOutcome>("set_message_selected", {
       batchId: activeBatch.id,
       messageId: msgId,
-      selected,
+      selected: nextSelected,
     });
     await syncOutcome(outcome);
   };
@@ -736,7 +1000,7 @@ export default function App() {
     if (!activeBatch || visibleMessages.length === 0) return;
     const allSelected = visibleMessages.every((m) => m.selected);
     const updates: [string, boolean][] = visibleMessages.map((m) => [m.id, !allSelected]);
-    const outcome = await invoke<ImportOutcome>("set_messages_selected_bulk", {
+    const outcome = await invokeCmd<ImportOutcome>("set_messages_selected_bulk", {
       batchId: activeBatch.id,
       updates,
     });
@@ -748,10 +1012,20 @@ export default function App() {
     );
   };
 
+  const handleInvertVisibleMessages = async () => {
+    if (!activeBatch || visibleMessages.length === 0) return;
+    const updates: [string, boolean][] = visibleMessages.map((m) => [m.id, !m.selected]);
+    const outcome = await invokeCmd<ImportOutcome>("set_messages_selected_bulk", {
+      batchId: activeBatch.id,
+      updates,
+    });
+    await syncOutcome(outcome, `已反选当前视图 ${updates.length} 条消息`);
+  };
+
   const handleToggleAttachment = async (attachmentId: string, selected: boolean) => {
     if (!activeBatch) return;
     try {
-      const outcome = await invoke<ImportOutcome>("set_attachment_selected", {
+      const outcome = await invokeCmd<ImportOutcome>("set_attachment_selected", {
         batchId: activeBatch.id,
         attachmentId,
         selected,
@@ -760,24 +1034,55 @@ export default function App() {
         outcome,
         selected ? "已将附件纳入 AI 上下文" : "已排除该附件（不会发给 AI）"
       );
+      if (lightboxAtt?.id === attachmentId) {
+        const updated = outcome.batch.attachments.find((a) => a.id === attachmentId) ?? null;
+        setLightboxAtt(updated);
+      }
       await refreshList(outcome.batch.id);
     } catch (e) {
-      setStatusMsg(`更新附件状态失败：${String(e)}`);
+      pushToast(`更新附件状态失败：${String(e)}`, "err");
+    }
+  };
+
+  const handleToggleAllAttachments = async () => {
+    if (!activeBatch || activeBatch.attachments.length === 0) return;
+    const anySelected = activeBatch.attachments.some((a) => a.selected);
+    const nextSelected = !anySelected;
+    try {
+      const outcome = await invokeCmd<ImportOutcome>("set_attachments_selected_bulk", {
+        batchId: activeBatch.id,
+        selected: nextSelected,
+      });
+      await syncOutcome(
+        outcome,
+        nextSelected ? "已纳入全部附件" : "已排除全部附件（不发给 AI）"
+      );
+      await refreshList(outcome.batch.id);
+    } catch (e) {
+      pushToast(`批量更新附件失败：${String(e)}`, "err");
     }
   };
 
   const handleRevealAttachment = async (path: string) => {
     try {
-      await invoke("reveal_in_finder", { path });
+      await invokeCmd("reveal_in_finder", { path });
     } catch (e) {
-      setStatusMsg(`定位附件失败：${String(e)}`);
+      pushToast(`定位附件失败：${String(e)}`, "err");
     }
   };
 
-  const handleMessageMouseUp = () => {
+  // Selection quick-redact for BOTH Left & Right panes (#4)
+  const handleTextSelectionMouseUp = () => {
     const sel = window.getSelection();
     const text = sel?.toString().trim() ?? "";
-    if (!text || text.length > 40 || text.includes("\n") || !sel || sel.rangeCount === 0) {
+    if (
+      !text ||
+      text.length > 40 ||
+      text.includes("\n") ||
+      /^\[.+\]$/.test(text) ||
+      !sel ||
+      sel.rangeCount === 0
+    ) {
       setSelectionPopover(null);
       return;
     }
@@ -788,8 +1093,8 @@ export default function App() {
     }
     setSelectionPopover({
       text,
-      x: Math.min(Math.max(rect.left + rect.width / 2, 80), window.innerWidth - 80),
-      y: Math.max(rect.top - 8, 44),
+      x: Math.min(Math.max(rect.left + rect.width / 2, 90), window.innerWidth - 90),
+      y: Math.max(rect.top - 8, 48),
     });
   };
 
@@ -797,35 +1102,55 @@ export default function App() {
     const term = rawTerm.trim();
     if (!term) return;
     try {
-      const outcome = await invoke<ImportOutcome | null>("add_custom_redact_term", {
+      const outcome = await invokeCmd<ImportOutcome | null>("add_custom_redact_term", {
         batchId: activeBatch?.id ?? null,
         term,
       });
       setQuickTermInput("");
       setSelectionPopover(null);
       window.getSelection()?.removeAllRanges();
-      const updatedSettings = await invoke<AppSettings>("get_settings");
+      const updatedSettings = await invokeCmd<AppSettings>("get_settings");
       setSettings(updatedSettings);
       if (outcome) {
-        await syncOutcome(outcome, `已将「${term}」加入脱敏（原有占位符编号已锁定）`);
+        await syncOutcome(outcome, `已将「${term}」加入脱敏（原占位符编号已锁定）`);
         await refreshList(outcome.batch.id);
       }
     } catch (e) {
-      setStatusMsg(`添加敏感词失败：${String(e)}`);
+      pushToast(`添加敏感词失败：${String(e)}`, "err");
     }
   };
 
-  const handleToggleRedactionEntry = async (placeholder: string, excluded: boolean) => {
+  const handleToggleRedactionEntry = async (
+    placeholder: string,
+    excluded: boolean,
+    withUndoToast = false
+  ) => {
     if (!activeBatch) return;
+    const targetBatchId = activeBatch.id;
+    const entry = activeBatch.redaction_map.find((e) => e.placeholder === placeholder);
     try {
-      const outcome = await invoke<ImportOutcome>("toggle_redaction_entry", {
-        batchId: activeBatch.id,
+      const outcome = await invokeCmd<ImportOutcome>("toggle_redaction_entry", {
+        batchId: targetBatchId,
         placeholder,
         excluded,
       });
       await syncOutcome(outcome);
+      if (withUndoToast) {
+        pushToast(
+          excluded
+            ? `已排除「${entry?.original ?? placeholder}」脱敏，剪贴板已同步`
+            : `已恢复「${entry?.original ?? placeholder}」脱敏`,
+          "ok",
+          {
+            label: "撤销",
+            onClick: () => {
+              void handleToggleRedactionEntry(placeholder, !excluded, false);
+            },
+          }
+        );
+      }
     } catch (e) {
-      setStatusMsg(`更新脱敏条目失败：${String(e)}`);
+      pushToast(`更新脱敏条目失败：${String(e)}`, "err");
     }
   };
 
@@ -838,15 +1163,15 @@ export default function App() {
       total: selectedImageCount,
       current_file: "",
     });
-    setStatusMsg("正在后台运行系统离线 OCR（不阻塞新转发，可随时取消）…");
+    pushToast("正在后台运行系统离线 OCR（可随时取消）…");
     try {
-      const outcome = await invoke<ImportOutcome>("run_ocr", {
+      const outcome = await invokeCmd<ImportOutcome>("run_ocr", {
         batchId: activeBatch.id,
         force: false,
       });
       await syncOutcome(outcome, `离线 OCR 完成 · ${outcome.summary_line}`);
     } catch (e) {
-      setStatusMsg(`OCR 提示：${String(e)}`);
+      pushToast(`OCR 提示：${String(e)}`, "warn");
       await loadBatch(activeBatch.id, formatRef.current);
     } finally {
       setOcrRunning(false);
@@ -856,8 +1181,8 @@ export default function App() {
 
   const handleCancelOcr = async () => {
     try {
-      await invoke("cancel_ocr");
-      setStatusMsg("正在取消离线 OCR（已识别图片结果将保留）…");
+      await invokeCmd("cancel_ocr");
+      pushToast("正在取消离线 OCR（已识别图片结果将保留）…", "warn");
     } catch {
       // ignore
     }
@@ -865,22 +1190,50 @@ export default function App() {
 
   const handleImportClipboard = async () => {
     try {
-      const outcome = await invoke<ImportOutcome>("import_from_clipboard");
-      await syncOutcome(outcome);
+      const outcome = await invokeCmd<ImportOutcome>("import_from_clipboard");
+      await syncOutcome(outcome, `剪贴板导入成功 · ${outcome.summary_line}`);
       await refreshList(outcome.batch.id);
     } catch (e) {
-      setStatusMsg(`剪贴板导入失败: ${String(e)}`);
+      pushToast(`剪贴板导入失败：${String(e)}`, "err");
+    }
+  };
+
+  const handlePickImportFiles = async () => {
+    try {
+      const paths = await invokeCmd<string[]>("pick_import_files");
+      if (!paths || paths.length === 0) return;
+      const outcome = await invokeCmd<ImportOutcome>("import_paths", { paths });
+      await syncOutcome(outcome, `已导入 ${paths.length} 个文件 · ${outcome.summary_line}`);
+      await refreshList(outcome.batch.id);
+    } catch (e) {
+      pushToast(`导入文件失败：${String(e)}`, "err");
+    }
+  };
+
+  const handleCopyCliCommand = async () => {
+    if (cliStatus && !cliStatus.in_path) {
+      void refreshCliAndSkillStatus();
+      setSettingsOpen(true);
+      pushToast("CLI 尚未加入 PATH，已在设置中为你定位安装入口", "warn");
+      return;
+    }
+    try {
+      await invokeCmd("copy_text", { text: "wechat-relay latest" });
+      pushToast("已复制 CLI 命令：wechat-relay latest");
+    } catch {
+      navigator.clipboard?.writeText("wechat-relay latest").catch(() => {});
+      pushToast("已复制 CLI 命令：wechat-relay latest");
     }
   };
 
   const handleInstallSkill = async (force = false) => {
     try {
-      const report = await invoke<SkillInstallReport>("install_skill", { force });
+      const report = await invokeCmd<SkillInstallReport>("install_skill", { force });
       await refreshCliAndSkillStatus();
       if (report.skipped_user_modified.length > 0 && report.installed_paths.length === 0) {
-        setStatusMsg("检测到你手动修改过 Skill 文件，已保留原内容未覆盖");
+        pushToast("检测到你手动修改过 Skill 文件，已保留原内容未覆盖", "warn");
       } else {
-        setStatusMsg(
+        pushToast(
           `Agent Skill v${report.version} 已同步${
             report.skipped_user_modified.length > 0
               ? `（已保护 ${report.skipped_user_modified.length} 个手改文件）`
@@ -889,27 +1242,28 @@ export default function App() {
         );
       }
     } catch (e) {
-      setStatusMsg(`同步 Skill 失败：${String(e)}`);
+      pushToast(`同步 Skill 失败：${String(e)}`, "err");
     }
   };
 
   const handleUninstallSkill = async () => {
     try {
-      const report = await invoke<SkillUninstallReport>("uninstall_skill", {
+      const report = await invokeCmd<SkillUninstallReport>("uninstall_skill", {
         force: false,
       });
       await refreshCliAndSkillStatus();
-      setStatusMsg(
+      pushToast(
         report.removed_paths.length > 0
           ? `已移除 ${report.removed_paths.length} 个官方 Skill 文件${
               report.preserved_user_modified.length > 0
                 ? `（已保留 ${report.preserved_user_modified.length} 个手改文件）`
                 : ""
             }`
-          : "未找到可移除的官方 Skill 文件（手改文件已受保护）"
+          : "未找到可移除的官方 Skill 文件（手改文件已受保护）",
+        report.removed_paths.length > 0 ? "ok" : "warn"
       );
     } catch (e) {
-      setStatusMsg(`移除 Skill 失败：${String(e)}`);
+      pushToast(`移除 Skill 失败：${String(e)}`, "err");
     }
   };
 
@@ -917,15 +1271,16 @@ export default function App() {
     if (installingCli) return;
     setInstallingCli(true);
     try {
-      const status = await invoke<CliInstallStatus>("install_cli_to_path");
+      const status = await invokeCmd<CliInstallStatus>("install_cli_to_path");
       setCliStatus(status);
-      setStatusMsg(
+      pushToast(
         status.in_path
-          ? `wechat-relay CLI 已安装并可在 PATH 中使用（${status.resolved_path}）`
-          : `已安装到 ${status.installed_path ?? "~/.local/bin/wechat-relay"}，请按提示将目录加入 PATH`
+          ? `wechat-relay CLI 已就绪（${status.resolved_path}）`
+          : `已安装到 ${status.installed_path ?? "~/.local/bin/wechat-relay"}，请按提示加入 PATH`,
+        status.in_path ? "ok" : "warn"
       );
     } catch (e) {
-      setStatusMsg(`安装 CLI 失败：${String(e)}`);
+      pushToast(`安装 CLI 失败：${String(e)}`, "err");
     } finally {
       setInstallingCli(false);
     }
@@ -933,46 +1288,46 @@ export default function App() {
 
   const handleCheckUpdate = async () => {
     setUpdateBannerDismissed(false);
-    setStatusMsg("正在检查新版本…");
+    pushToast("正在检查新版本…");
     try {
-      const st = await invoke<UpdateStatus>("check_app_update", {
+      const st = await invokeCmd<UpdateStatus>("check_app_update", {
         autoDownload: true,
       });
       setUpdateStatus(st);
       if (st.kind === "ready_to_install") {
-        setStatusMsg(`新版本 v${st.version} 已下载并校验就绪，点击「立即重启安装」即可升级`);
+        pushToast(`新版本 v${st.version} 已下载并校验就绪，点击「立即重启安装」即可升级`);
       } else if (st.kind === "up_to_date") {
-        setStatusMsg(`当前已是最新版本 v${st.version}`);
+        pushToast(`当前已是最新版本 v${st.version}`);
       } else if (st.kind === "error") {
-        setStatusMsg(`检查更新失败：${st.message}`);
+        pushToast(`检查更新失败：${st.message}`, "err");
       }
     } catch (e) {
       const msg = String(e);
       setUpdateStatus({ kind: "error", message: msg });
-      setStatusMsg(`检查更新失败：${msg}`);
+      pushToast(`检查更新失败：${msg}`, "err");
     }
   };
 
   const handleInstallReadyUpdate = async () => {
     if (installingUpdate) return;
     setInstallingUpdate(true);
-    setStatusMsg("正在应用内安装新版本并重启 WeChatRelay…");
+    pushToast("正在应用内安装新版本并重启 WeChatRelay…");
     try {
-      await invoke("install_ready_update");
+      await invokeCmd("install_ready_update");
     } catch (e) {
       setInstallingUpdate(false);
-      setStatusMsg(`安装更新失败：${String(e)}`);
+      pushToast(`安装更新失败：${String(e)}`, "err");
     }
   };
 
   const handleOpenExternal = async (url: string) => {
-    await invoke("open_external_url", { url });
+    await invokeCmd("open_external_url", { url });
   };
 
   const handleRestoreManual = async () => {
     if (!activeBatch || !restoreInput.trim()) return;
     try {
-      const result = await invoke<RestoreResult>("restore_text_detailed", {
+      const result = await invokeCmd<RestoreResult>("restore_text_detailed", {
         batchId: activeBatch.id,
         text: restoreInput,
         copyToClipboard: true,
@@ -980,24 +1335,25 @@ export default function App() {
       setRestoreOutput(result.restored_text);
       setRestoreRemaining(result.remaining_placeholders);
       setRestoreCopiedFlag(true);
-      setStatusMsg(
+      pushToast(
         result.remaining_placeholders.length > 0
           ? `已还原 ${result.replaced_count} 处并复制到剪贴板（仍有 ${result.remaining_placeholders.length} 个未识别占位符）`
-          : `已还原 ${result.replaced_count} 处并复制到剪贴板`
+          : `已还原 ${result.replaced_count} 处并复制到剪贴板`,
+        result.remaining_placeholders.length > 0 ? "warn" : "ok"
       );
       setTimeout(() => setRestoreCopiedFlag(false), 1500);
     } catch (e) {
-      setStatusMsg(`还原失败：${String(e)}`);
+      pushToast(`还原失败：${String(e)}`, "err");
     }
   };
 
   const handleMergePair = async (target: BatchSummary, source: BatchSummary) => {
     try {
-      const merged = await invoke<MergeOutcome>("merge_batches_detailed", {
+      const merged = await invokeCmd<MergeOutcome>("merge_batches_detailed", {
         targetId: target.id,
         sourceId: source.id,
       });
-      await invoke("delete_batch", { batchId: source.id });
+      await invokeCmd("delete_batch", { batchId: source.id });
       const dedupText =
         merged.deduplicated_count > 0
           ? `，自动去重 ${merged.deduplicated_count} 条重叠消息`
@@ -1008,7 +1364,30 @@ export default function App() {
       );
       await refreshList(target.id);
     } catch (e) {
-      setStatusMsg(`合并批次失败：${String(e)}`);
+      pushToast(`合并批次失败：${String(e)}`, "err");
+    }
+  };
+
+  const handleMergeMulti = async () => {
+    if (multiSelectedIds.length < 2) return;
+    try {
+      const merged = await invokeCmd<MergeOutcome>("merge_batches_multi", {
+        batchIds: multiSelectedIds,
+      });
+      const count = multiSelectedIds.length;
+      setMultiMode(false);
+      setMultiSelectedIds([]);
+      const dedupText =
+        merged.deduplicated_count > 0
+          ? `（自动去重 ${merged.deduplicated_count} 条重叠消息）`
+          : "";
+      await syncOutcome(
+        merged.outcome,
+        `已按时间正序合并 ${count} 个批次${dedupText}`
+      );
+      await refreshList(merged.outcome.batch.id);
+    } catch (e) {
+      pushToast(`批量合并失败：${String(e)}`, "err");
     }
   };
 
@@ -1017,15 +1396,35 @@ export default function App() {
     const trimmed = renameTarget.title.trim();
     if (!trimmed) return;
     try {
-      await invoke("rename_batch", {
+      await invokeCmd("rename_batch", {
         batchId: renameTarget.id,
         newTitle: trimmed,
       });
       setRenameTarget(null);
       await refreshList(renameTarget.id);
-      setStatusMsg(`已重命名为「${trimmed}」`);
+      pushToast(`已重命名为「${trimmed}」`);
     } catch (e) {
-      setStatusMsg(`重命名失败：${String(e)}`);
+      pushToast(`重命名失败：${String(e)}`, "err");
+    }
+  };
+
+  const commitInlineRename = async () => {
+    if (!activeBatch) {
+      setInlineRenaming(false);
+      return;
+    }
+    const trimmed = inlineRenameValue.trim();
+    setInlineRenaming(false);
+    if (!trimmed || trimmed === activeBatch.title) return;
+    try {
+      await invokeCmd("rename_batch", {
+        batchId: activeBatch.id,
+        newTitle: trimmed,
+      });
+      await refreshList(activeBatch.id);
+      pushToast(`已重命名为「${trimmed}」`);
+    } catch (e) {
+      pushToast(`重命名失败：${String(e)}`, "err");
     }
   };
 
@@ -1033,18 +1432,27 @@ export default function App() {
     if (!confirmDialog) return;
     try {
       if (confirmDialog.kind === "delete-batch") {
-        await invoke("delete_batch", { batchId: confirmDialog.batch.id });
-        setStatusMsg(`已删除批次「${confirmDialog.batch.title}」`);
+        await invokeCmd("delete_batch", { batchId: confirmDialog.batch.id });
+        pushToast(`已删除批次「${confirmDialog.batch.title}」`, "warn");
+        setConfirmDialog(null);
+        await refreshList();
+      } else if (confirmDialog.kind === "delete-multi") {
+        for (const id of confirmDialog.ids) {
+          await invokeCmd("delete_batch", { batchId: id });
+        }
+        pushToast(`已批量删除 ${confirmDialog.ids.length} 个批次`, "warn");
+        setMultiSelectedIds([]);
+        setMultiMode(false);
         setConfirmDialog(null);
         await refreshList();
       } else if (confirmDialog.kind === "clear-all") {
-        const count = await invoke<number>("clear_all_batches");
-        setStatusMsg(`已清空全部历史记录（共 ${count} 个批次）`);
+        const count = await invokeCmd<number>("clear_all_batches");
+        pushToast(`已清空全部历史记录（共 ${count} 个批次）`, "warn");
         setConfirmDialog(null);
         await refreshList();
       }
     } catch (e) {
-      setStatusMsg(`操作失败：${String(e)}`);
+      pushToast(`操作失败：${String(e)}`, "err");
       setConfirmDialog(null);
     }
   };
@@ -1052,9 +1460,9 @@ export default function App() {
   const updateSettings = async (patch: Partial<AppSettings>, message?: string) => {
     if (!settings) return;
     const next: AppSettings = { ...settings, ...patch };
-    await invoke("save_settings", { settings: next });
+    await invokeCmd("save_settings", { settings: next });
     setSettings(next);
-    if (message) setStatusMsg(message);
+    if (message) pushToast(message);
   };
 
   const handleAddSettingTerm = async () => {
@@ -1072,10 +1480,10 @@ export default function App() {
   const handleAddOrRemoveTerm = async (nextTerms: string[]) => {
     if (!settings) return;
     const next: AppSettings = { ...settings, custom_redact_terms: nextTerms };
-    await invoke("save_settings", { settings: next });
+    await invokeCmd("save_settings", { settings: next });
     setSettings(next);
     if (activeBatch) {
-      const outcome = await invoke<ImportOutcome>("set_redacted", {
+      const outcome = await invokeCmd<ImportOutcome>("set_redacted", {
         batchId: activeBatch.id,
         redacted: activeBatch.redacted,
       });
@@ -1093,6 +1501,12 @@ export default function App() {
     const x = Math.min(e.clientX, window.innerWidth - 190);
     const y = Math.min(e.clientY, window.innerHeight - 150);
     setContextMenu({ batch, index, x, y });
+  };
+
+  const handleLoadMoreBatches = async () => {
+    const nextLimit = batchLimit + 30;
+    setBatchLimit(nextLimit);
+    await refreshList(undefined, nextLimit);
   };
 
   const activeRedactionCount =
@@ -1121,121 +1535,346 @@ export default function App() {
       : "识别中…"
     : `离线 OCR (${selectedImageCount}图)`;
 
+  const visibleSpeakers = speakers.slice(0, 4);
+  const overflowSpeakers = speakers.slice(4);
+  const overflowActive = overflowSpeakers.includes(speakerFilter);
+
+  const selectedMsgCount = activeBatch?.messages.filter((m) => m.selected).length ?? 0;
+  const totalMsgCount = activeBatch?.messages.length ?? 0;
+  const showMacOverlayBar = isMacPlatform && isTauriRuntime;
+
   return (
     <div className="app-shell">
+      {showMacOverlayBar && (
+        <div className="mac-drag-bar" data-tauri-drag-region>
+          <span data-tauri-drag-region>WeChatRelay · 微信 AI 上下文工作台</span>
+        </div>
+      )}
+
       <div className="layout">
-        <aside className="sidebar">
+        {/* Sidebar */}
+        <aside
+          className={`sidebar ${sidebarCollapsed ? "collapsed" : ""} ${
+            isNarrow ? "is-narrow-mode" : ""
+          }`}
+        >
           <div className="sidebar-header">
             <div className="brand">
               <span className="brand-dot" />
-              WeChatRelay
+              <span>WeChatRelay</span>
             </div>
-            {(updateStatus.kind === "ready_to_install" ||
-              updateStatus.kind === "downloading") && (
-              <button
-                className="btn btn-sm btn-ok"
-                disabled={installingUpdate || updateStatus.kind === "downloading"}
-                onClick={() => {
-                  if (updateStatus.kind === "ready_to_install") {
-                    if (updateBannerDismissed) {
-                      setUpdateBannerDismissed(false);
-                    } else {
-                      void handleInstallReadyUpdate();
+            <div style={{ display: "flex", alignItems: "center", gap: 4 }}>
+              {(updateStatus.kind === "ready_to_install" ||
+                updateStatus.kind === "downloading") && (
+                <button
+                  type="button"
+                  className="btn btn-sm btn-ok"
+                  disabled={installingUpdate || updateStatus.kind === "downloading"}
+                  onClick={() => {
+                    if (updateStatus.kind === "ready_to_install") {
+                      if (updateBannerDismissed) {
+                        setUpdateBannerDismissed(false);
+                      } else {
+                        void handleInstallReadyUpdate();
+                      }
                     }
+                  }}
+                  title={
+                    updateStatus.kind === "ready_to_install"
+                      ? `新版本 v${updateStatus.version} 已下载就绪，点击立即重启安装`
+                      : `正在后台下载 v${updateStatus.version}`
                   }
-                }}
-                title={
-                  updateStatus.kind === "ready_to_install"
-                    ? `新版本 v${updateStatus.version} 已下载就绪，点击立即重启安装`
-                    : `正在后台下载 v${updateStatus.version}`
-                }
+                >
+                  <ArrowUpCircle size={12} />
+                  {updateStatus.kind === "downloading"
+                    ? downloadPercent !== null
+                      ? `${downloadPercent}%`
+                      : "下载中"
+                    : installingUpdate
+                      ? "安装中…"
+                      : "更新"}
+                </button>
+              )}
+              {batches.length > 0 && (
+                <button
+                  type="button"
+                  className={`btn btn-sm ${multiMode ? "btn-active" : ""}`}
+                  onClick={() => {
+                    setMultiMode((v) => !v);
+                    setMultiSelectedIds([]);
+                  }}
+                  title="批量选择多个批次进行合并或删除"
+                >
+                  {multiMode ? "完成" : "多选"}
+                </button>
+              )}
+            </div>
+          </div>
+
+          <div className="sidebar-tools">
+            <div className="search-box">
+              <span className="search-box-icon">
+                <Search size={12} />
+              </span>
+              <input
+                type="text"
+                className="search-input"
+                placeholder="搜索历史批次…"
+                value={batchSearch}
+                onChange={(e) => setBatchSearch(e.target.value)}
+              />
+              {batchSearch && (
+                <button
+                  type="button"
+                  className="search-clear-btn"
+                  aria-label="清空搜索"
+                  onClick={() => setBatchSearch("")}
+                >
+                  <X size={12} />
+                </button>
+              )}
+            </div>
+            <div className="sidebar-actions">
+              <button
+                type="button"
+                className="btn btn-sm"
+                style={{ flex: 1 }}
+                onClick={() => void handleImportClipboard()}
               >
-                <ArrowUpCircle size={13} />
-                {updateStatus.kind === "downloading"
-                  ? downloadPercent !== null
-                    ? `${downloadPercent}%`
-                    : "下载中"
-                  : installingUpdate
-                    ? "安装中…"
-                    : "重启更新"}
+                <Clipboard size={12} />
+                剪贴板导入
+              </button>
+              <button
+                type="button"
+                className="btn btn-sm"
+                onClick={() => void handlePickImportFiles()}
+                title="选择本地 .zip / .txt / .md / 图片文件导入"
+              >
+                <Upload size={12} />
+                文件
+              </button>
+              <button
+                type="button"
+                className="btn btn-icon btn-sm"
+                onClick={() => void refreshList()}
+                title="刷新批次列表"
+                aria-label="刷新批次列表"
+              >
+                <RefreshCw size={12} />
+              </button>
+            </div>
+          </div>
+
+          {multiMode && (
+            <div className="multi-bar">
+              <span className="nums">已选 {multiSelectedIds.length} 批</span>
+              <div style={{ display: "flex", gap: 4 }}>
+                <button
+                  type="button"
+                  className="btn btn-sm btn-primary"
+                  disabled={multiSelectedIds.length < 2}
+                  onClick={() => void handleMergeMulti()}
+                >
+                  <Layers size={11} />
+                  正序合并
+                </button>
+                <button
+                  type="button"
+                  className="btn btn-sm btn-danger"
+                  disabled={multiSelectedIds.length < 1}
+                  onClick={() =>
+                    setConfirmDialog({ kind: "delete-multi", ids: [...multiSelectedIds] })
+                  }
+                >
+                  删除
+                </button>
+              </div>
+            </div>
+          )}
+
+          <div className="batch-list">
+            {filteredBatches.map((item, idx) => {
+              const checked = multiSelectedIds.includes(item.id);
+              return (
+                <div
+                  key={item.id}
+                  className={`batch-item ${activeBatch?.id === item.id ? "active" : ""}`}
+                  onClick={() => {
+                    if (multiMode) {
+                      setMultiSelectedIds((prev) =>
+                        prev.includes(item.id)
+                          ? prev.filter((id) => id !== item.id)
+                          : [...prev, item.id]
+                      );
+                    } else {
+                      void loadBatch(item.id, format);
+                    }
+                  }}
+                  onDoubleClick={() => {
+                    if (!multiMode) {
+                      setRenameTarget({ id: item.id, title: item.title });
+                    }
+                  }}
+                  onContextMenu={(e) => openBatchMenu(e, item, idx)}
+                >
+                  {multiMode && (
+                    <input
+                      type="checkbox"
+                      className="wr-chk"
+                      checked={checked}
+                      onChange={() => {}}
+                      aria-label={`选择批次 ${item.title}`}
+                    />
+                  )}
+                  <div className="batch-body">
+                    <div className="batch-title">
+                      <span className="batch-title-text" title={item.title}>
+                        {item.title}
+                      </span>
+                      <div className="batch-title-right">
+                        <span className="batch-time nums">
+                          {formatBatchTime(item.created_at)}
+                        </span>
+                        {!multiMode && (
+                          <button
+                            type="button"
+                            className="batch-more-btn"
+                            title="更多操作"
+                            aria-label="更多操作"
+                            onClick={(e) => openBatchMenu(e, item, idx)}
+                          >
+                            <MoreHorizontal size={13} />
+                          </button>
+                        )}
+                      </div>
+                    </div>
+                    <div className="batch-meta">
+                      <span className="batch-meta-text">
+                        {item.selected_count}/{item.message_count} 条 ·{" "}
+                        {item.selected_attachment_count ?? item.attachment_count} 附件 · ~
+                        {item.estimated_tokens} tok
+                      </span>
+                      {item.redacted && <span className="badge badge-amber">脱敏</span>}
+                    </div>
+                  </div>
+                </div>
+              );
+            })}
+
+            {filteredBatches.length === 0 && batches.length > 0 && (
+              <div
+                style={{
+                  textAlign: "center",
+                  padding: "24px 10px",
+                  color: "var(--muted)",
+                  fontSize: 12,
+                }}
+              >
+                没有匹配「{batchSearch}」的历史批次
+              </div>
+            )}
+
+            {!batchSearch && totalBatchCount > batches.length && (
+              <button
+                type="button"
+                className="load-more-btn nums"
+                onClick={() => void handleLoadMoreBatches()}
+              >
+                加载更多历史批次（已显示 {batches.length} / {totalBatchCount}）
               </button>
             )}
           </div>
-
-          <div className="sidebar-actions">
-            <button className="btn" style={{ flex: 1 }} onClick={handleImportClipboard}>
-              <Clipboard size={13} />
-              从剪贴板导入
-            </button>
-            <button
-              className="btn btn-icon"
-              onClick={() => void refreshList()}
-              title="刷新批次列表"
-            >
-              <RefreshCw size={13} />
-            </button>
-          </div>
-
-          <div className="batch-list">
-            {batches.map((item, idx) => (
-              <div
-                key={item.id}
-                className={`batch-item ${activeBatch?.id === item.id ? "active" : ""}`}
-                onClick={() => void loadBatch(item.id, format)}
-                onContextMenu={(e) => openBatchMenu(e, item, idx)}
-              >
-                <div className="batch-title">
-                  <span className="batch-title-text" title={item.title}>
-                    {item.title}
-                  </span>
-                  <div className="batch-title-right">
-                    {item.redacted && <span className="badge badge-amber">脱敏</span>}
-                    <button
-                      type="button"
-                      className="batch-more-btn"
-                      title="更多操作"
-                      onClick={(e) => openBatchMenu(e, item, idx)}
-                    >
-                      <MoreHorizontal size={14} />
-                    </button>
-                  </div>
-                </div>
-                <div className="batch-meta">
-                  {item.selected_count}/{item.message_count} 条 ·{" "}
-                  {item.selected_attachment_count ?? item.attachment_count} 附件 · ~
-                  {item.estimated_tokens} tok
-                </div>
-              </div>
-            ))}
-          </div>
         </aside>
 
+        {/* Main Panel */}
         <main className="main">
-          {/* Minimal 4-action topbar */}
+          {/* Compact Single-row Topbar */}
           <div className="topbar">
+            <div className="topbar-left">
+              <button
+                type="button"
+                className="btn btn-icon btn-sm"
+                onClick={() => setSidebarCollapsed((v) => !v)}
+                title={sidebarCollapsed ? "展开侧边栏" : "收起侧边栏"}
+                aria-label={sidebarCollapsed ? "展开侧边栏" : "收起侧边栏"}
+              >
+                {sidebarCollapsed ? (
+                  <PanelLeftOpen size={14} />
+                ) : (
+                  <PanelLeftClose size={14} />
+                )}
+              </button>
+
+              {activeBatch ? (
+                inlineRenaming ? (
+                  <input
+                    ref={inlineRenameRef}
+                    type="text"
+                    className="inline-rename-input"
+                    value={inlineRenameValue}
+                    onChange={(e) => setInlineRenameValue(e.target.value)}
+                    onBlur={() => void commitInlineRename()}
+                    onKeyDown={(e) => {
+                      if (e.key === "Enter") {
+                        e.preventDefault();
+                        void commitInlineRename();
+                      } else if (e.key === "Escape") {
+                        setInlineRenaming(false);
+                      }
+                    }}
+                  />
+                ) : (
+                  <>
+                    <span
+                      className="active-batch-title"
+                      title="双击行内重命名"
+                      onDoubleClick={() => {
+                        setInlineRenameValue(activeBatch.title);
+                        setInlineRenaming(true);
+                      }}
+                    >
+                      {activeBatch.title}
+                    </span>
+                    <span className="active-batch-time nums">
+                      {formatBatchTime(activeBatch.created_at)}
+                    </span>
+                  </>
+                )
+              ) : (
+                <span className="active-batch-title" style={{ color: "var(--muted)" }}>
+                  工作台就绪
+                </span>
+              )}
+            </div>
+
             <div className="toolbar-group">
               <button
-                className={`btn ${activeBatch?.redacted ? "btn-active" : ""}`}
+                type="button"
+                className={`btn btn-sm ${activeBatch?.redacted ? "btn-active" : ""}`}
                 onClick={() => void handleToggleRedact()}
                 disabled={!activeBatch}
-                title="快捷键 ⌘⇧R / Ctrl+Shift+R"
+                title={`快捷键 ${SHORTCUTS.redact}（点击切换脱敏/原文）`}
               >
-                <Shield size={14} />
-                {activeBatch?.redacted ? "已脱敏（切回原文）" : "一键脱敏"}
+                <Shield size={13} />
+                {activeBatch?.redacted
+                  ? `已脱敏 · ${activeRedactionCount}项`
+                  : "一键脱敏"}
               </button>
 
               {(selectedImageCount > 0 || ocrRunning) && (
                 <>
                   <button
-                    className="btn"
+                    type="button"
+                    className="btn btn-sm"
                     onClick={() => void handleRunOcr()}
                     disabled={!activeBatch || selectedImageCount === 0 || ocrRunning}
                   >
-                    <Eye size={14} />
+                    <Eye size={13} />
                     {ocrButtonLabel}
                   </button>
                   {ocrRunning && (
                     <button
+                      type="button"
                       className="btn btn-danger btn-sm"
                       onClick={() => void handleCancelOcr()}
                     >
@@ -1263,45 +1902,46 @@ export default function App() {
                   </button>
                 ))}
               </div>
-            </div>
 
-            <div className="toolbar-group">
               <button
-                className="btn btn-primary"
+                type="button"
+                className="btn btn-sm btn-primary"
                 onClick={() => void handleCopy()}
                 disabled={!activeBatch}
-                title="快捷键 ⌘C / Ctrl+C"
+                title={`快捷键 ${SHORTCUTS.copy}`}
               >
                 {copiedFlag ? (
-                  <Check size={14} style={{ color: "var(--ok)" }} />
+                  <Check size={13} style={{ color: "var(--ok)" }} />
                 ) : (
-                  <Copy size={14} />
+                  <Copy size={13} />
                 )}
                 {copiedFlag ? "已复制" : "复制给 AI"}
               </button>
+
               <button
-                className="btn btn-icon"
+                type="button"
+                className="btn btn-icon btn-sm"
                 onClick={handleToggleLightDark}
-                title={
-                  resolvedTheme === "dark" ? "切换到浅色主题" : "切换到深色主题"
-                }
+                title={resolvedTheme === "dark" ? "切换到浅色主题" : "切换到深色主题"}
                 aria-label="切换浅色或深色主题"
               >
                 {resolvedTheme === "dark" ? <Sun size={14} /> : <Moon size={14} />}
               </button>
               <button
-                className="btn btn-icon"
+                type="button"
+                className="btn btn-icon btn-sm"
                 onClick={() => {
                   void refreshCliAndSkillStatus();
                   setSettingsOpen(true);
                 }}
-                title="设置 (⌘,)"
+                title={`设置 (${SHORTCUTS.settings})`}
                 aria-label="设置"
               >
                 <Settings size={14} />
               </button>
               <button
-                className="btn btn-icon"
+                type="button"
+                className="btn btn-icon btn-sm"
                 onClick={() => setFeedbackOpen(true)}
                 title="问题反馈"
                 aria-label="问题反馈"
@@ -1311,6 +1951,7 @@ export default function App() {
             </div>
           </div>
 
+          {/* Update Banner */}
           {showUpdateBanner && (
             <div
               className={`update-banner ${
@@ -1336,7 +1977,6 @@ export default function App() {
                         {updateStatus.totalBytes
                           ? ` / ${formatBytesMb(updateStatus.totalBytes)}`
                           : ""}
-                        （不打开浏览器）
                       </span>
                     </>
                   )}
@@ -1363,6 +2003,7 @@ export default function App() {
                   {updateStatus.kind === "ready_to_install" && (
                     <>
                       <button
+                        type="button"
                         className="btn btn-primary btn-sm"
                         disabled={installingUpdate}
                         onClick={() => void handleInstallReadyUpdate()}
@@ -1370,6 +2011,7 @@ export default function App() {
                         {installingUpdate ? "正在重启安装…" : "立即重启安装"}
                       </button>
                       <button
+                        type="button"
                         className="btn btn-sm"
                         onClick={() =>
                           void handleOpenExternal(
@@ -1384,12 +2026,14 @@ export default function App() {
                   {updateStatus.kind === "error" && (
                     <>
                       <button
+                        type="button"
                         className="btn btn-primary btn-sm"
                         onClick={() => void handleCheckUpdate()}
                       >
                         重试自动更新
                       </button>
                       <button
+                        type="button"
                         className="btn btn-sm"
                         onClick={() => void handleOpenExternal(RELEASES_PAGE_URL)}
                       >
@@ -1399,6 +2043,7 @@ export default function App() {
                   )}
                   {updateStatus.kind !== "installing" && (
                     <button
+                      type="button"
                       className="btn btn-icon btn-sm"
                       onClick={() => setUpdateBannerDismissed(true)}
                       title="稍后提醒"
@@ -1420,6 +2065,7 @@ export default function App() {
             </div>
           )}
 
+          {/* Inbox Errors */}
           {inboxErrors.map((err, idx) => (
             <div key={`${err.file_name}-${idx}`} className="error-banner">
               <div style={{ display: "flex", alignItems: "center", gap: 8, minWidth: 0 }}>
@@ -1429,6 +2075,7 @@ export default function App() {
                 </span>
               </div>
               <button
+                type="button"
                 className="btn btn-icon btn-sm"
                 onClick={() =>
                   setInboxErrors((prev) => prev.filter((_, i) => i !== idx))
@@ -1440,6 +2087,7 @@ export default function App() {
             </div>
           ))}
 
+          {/* Continuous Forward Merge Suggestion */}
           {mergeCandidate && (
             <div className="merge-suggestion-bar">
               <span>
@@ -1470,180 +2118,393 @@ export default function App() {
 
           {activeBatch ? (
             <>
-              <div className="workspace">
-                {/* Left pane: messages + quick filters + controllable attachments */}
-                <section className="pane">
+              {/* Narrow Window Tab Switcher */}
+              {isNarrow && (
+                <div className="narrow-tab-bar">
+                  <div className="segmented" role="tablist">
+                    <button
+                      type="button"
+                      role="tab"
+                      aria-selected={narrowPane === "left"}
+                      className={`seg-btn ${narrowPane === "left" ? "active" : ""}`}
+                      onClick={() => setNarrowPane("left")}
+                    >
+                      ① 消息筛选与附件 ({selectedMsgCount}/{totalMsgCount})
+                    </button>
+                    <button
+                      type="button"
+                      role="tab"
+                      aria-selected={narrowPane === "right"}
+                      className={`seg-btn ${narrowPane === "right" ? "active" : ""}`}
+                      onClick={() => setNarrowPane("right")}
+                    >
+                      ② AI 预览与还原
+                    </button>
+                  </div>
+                </div>
+              )}
+
+              <div
+                ref={workspaceRef}
+                className={`workspace ${isNarrow ? "is-narrow" : ""}`}
+              >
+                {/* Left Pane: Messages + Filters + Attachments */}
+                <section
+                  className={`pane ${isNarrow && narrowPane !== "left" ? "narrow-hidden" : ""}`}
+                  style={isNarrow ? undefined : { width: `${leftPanePct}%` }}
+                >
                   <div className="pane-header">
-                    <span>
-                      <FileText size={12} style={{ verticalAlign: "-2px", marginRight: 6 }} />
-                      消息筛选（划选正文可一键脱敏）
+                    <span className="pane-header-title">
+                      <FileText size={12} />
+                      <span>消息筛选（划选可脱敏 · Shift 连选）</span>
                     </span>
                     <span className="nums">
-                      {activeBatch.messages.filter((m) => m.selected).length}/
-                      {activeBatch.messages.length} 条
+                      {selectedMsgCount}/{totalMsgCount} 条
                     </span>
                   </div>
 
-                  {(speakers.length > 1 || noiseCount > 0 || visibleMessages.length > 0) && (
-                    <div className="filter-strip">
-                      <div className="filter-chip-row">
-                        {speakers.length > 1 && (
+                  {/* Filters: Speakers (>4 overflow dropdown) + Keyword Search + Bulk & Noise */}
+                  <div className="filter-strip">
+                    {speakers.length > 1 && (
+                      <div className="filter-row">
+                        <div className="filter-chip-row">
+                          <button
+                            type="button"
+                            className={`filter-chip ${speakerFilter === "all" ? "active" : ""}`}
+                            onClick={() => setSpeakerFilter("all")}
+                          >
+                            全部
+                          </button>
+                          {visibleSpeakers.map((sp) => (
+                            <button
+                              key={sp}
+                              type="button"
+                              className={`filter-chip ${speakerFilter === sp ? "active" : ""}`}
+                              onClick={() =>
+                                setSpeakerFilter((cur) => (cur === sp ? "all" : sp))
+                              }
+                            >
+                              {sp}
+                            </button>
+                          ))}
+                          {overflowSpeakers.length > 0 && (
+                            <div className="dropdown-anchor">
+                              <button
+                                type="button"
+                                className={`filter-chip ${overflowActive ? "active" : ""}`}
+                                onClick={(e) => {
+                                  e.stopPropagation();
+                                  setMoreSpeakersOpen((v) => !v);
+                                }}
+                              >
+                                {overflowActive
+                                  ? speakerFilter
+                                  : `+${overflowSpeakers.length} 更多`}
+                                <ChevronDown size={11} />
+                              </button>
+                              {moreSpeakersOpen && (
+                                <div className="dropdown-menu">
+                                  {overflowSpeakers.map((sp) => (
+                                    <button
+                                      key={sp}
+                                      type="button"
+                                      className={`dropdown-item ${speakerFilter === sp ? "active" : ""}`}
+                                      onClick={() => {
+                                        setSpeakerFilter((cur) => (cur === sp ? "all" : sp));
+                                        setMoreSpeakersOpen(false);
+                                      }}
+                                    >
+                                      <span>{sp}</span>
+                                      {speakerFilter === sp && <Check size={12} />}
+                                    </button>
+                                  ))}
+                                </div>
+                              )}
+                            </div>
+                          )}
+                        </div>
+                      </div>
+                    )}
+
+                    <div className="filter-row">
+                      <div className="search-box" style={{ flex: 1, minWidth: 120 }}>
+                        <span className="search-box-icon">
+                          <Search size={12} />
+                        </span>
+                        <input
+                          type="text"
+                          className="search-input"
+                          style={{ height: 25, fontSize: 11.5 }}
+                          placeholder="筛选本批消息关键词…"
+                          value={msgSearch}
+                          onChange={(e) => setMsgSearch(e.target.value)}
+                        />
+                        {msgSearch && (
+                          <button
+                            type="button"
+                            className="search-clear-btn"
+                            aria-label="清空消息搜索"
+                            onClick={() => setMsgSearch("")}
+                          >
+                            <X size={11} />
+                          </button>
+                        )}
+                      </div>
+                      <div style={{ display: "flex", gap: 4, flexShrink: 0 }}>
+                        {visibleMessages.length > 1 && (
                           <>
                             <button
                               type="button"
-                              className={`filter-chip ${speakerFilter === "all" ? "active" : ""}`}
-                              onClick={() => setSpeakerFilter("all")}
+                              className="btn btn-sm"
+                              onClick={() => void handleBulkToggleVisible()}
                             >
-                              全部
+                              {visibleMessages.every((m) => m.selected) ? "取消全选" : "全选"}
                             </button>
-                            {speakers.slice(0, 6).map((sp) => (
-                              <button
-                                key={sp}
-                                type="button"
-                                className={`filter-chip ${speakerFilter === sp ? "active" : ""}`}
-                                onClick={() =>
-                                  setSpeakerFilter((cur) => (cur === sp ? "all" : sp))
-                                }
-                              >
-                                {sp}
-                              </button>
-                            ))}
+                            <button
+                              type="button"
+                              className="btn btn-sm"
+                              onClick={() => void handleInvertVisibleMessages()}
+                            >
+                              反选
+                            </button>
                           </>
-                        )}
-                      </div>
-                      <div style={{ display: "flex", gap: 5 }}>
-                        {visibleMessages.length > 1 && (
-                          <button
-                            type="button"
-                            className="btn btn-sm"
-                            onClick={() => void handleBulkToggleVisible()}
-                          >
-                            {visibleMessages.every((m) => m.selected) ? "取消全选" : "全选"}
-                          </button>
                         )}
                         {noiseCount > 0 && (
                           <button
                             type="button"
-                            className="btn btn-sm"
+                            className={`btn btn-sm ${showNoise ? "btn-active" : ""}`}
                             onClick={() => setShowNoise((v) => !v)}
                           >
                             {showNoise
                               ? `隐藏噪音 (${noiseCount})`
-                              : `折叠噪音 (${noiseCount})`}
+                              : `显示噪音 (${noiseCount})`}
                           </button>
                         )}
                       </div>
                     </div>
-                  )}
-
-                  <div className="pane-body" onMouseUp={handleMessageMouseUp}>
-                    {visibleMessages.map((msg) => (
-                      <div
-                        key={msg.id}
-                        className={`msg-card ${msg.selected ? "" : "unchecked"} ${
-                          msg.is_noise ? "noise-card" : ""
-                        }`}
-                      >
-                        <input
-                          type="checkbox"
-                          checked={msg.selected}
-                          onChange={(e) =>
-                            void handleToggleMessage(msg.id, e.target.checked)
-                          }
-                        />
-                        <div style={{ flex: 1, minWidth: 0 }}>
-                          {(msg.speaker || msg.timestamp) && (
-                            <div className="msg-head">
-                              <span>{msg.speaker ?? "消息"}</span>
-                              {msg.timestamp && (
-                                <span className="msg-time">{msg.timestamp}</span>
-                              )}
-                              {msg.is_noise && (
-                                <span className="badge badge-amber">已折叠噪音</span>
-                              )}
-                            </div>
-                          )}
-                          <div className="msg-content">{msg.content}</div>
-                        </div>
-                      </div>
-                    ))}
                   </div>
 
-                  {/* Controllable Attachments Tray */}
+                  {/* Message Cards */}
+                  <div
+                    className="pane-body"
+                    onMouseUp={handleTextSelectionMouseUp}
+                    onScroll={() => setSelectionPopover(null)}
+                  >
+                    {visibleMessages.length === 0 ? (
+                      <div
+                        style={{
+                          textAlign: "center",
+                          padding: "32px 12px",
+                          color: "var(--muted)",
+                          fontSize: 12,
+                        }}
+                      >
+                        没有匹配当前筛选条件的消息
+                      </div>
+                    ) : (
+                      visibleMessages.map((msg, idx) => (
+                        <div
+                          key={msg.id}
+                          className={`msg-card ${msg.selected ? "" : "unchecked"} ${
+                            msg.is_noise ? "noise-card" : ""
+                          }`}
+                        >
+                          <div
+                            className="msg-check-zone"
+                            title="点击勾选 · 按住 Shift 可连续范围多选"
+                            onClick={(e) => {
+                              e.preventDefault();
+                              void handleMessageClickToggle(
+                                idx,
+                                msg.id,
+                                !msg.selected,
+                                e.shiftKey
+                              );
+                            }}
+                          >
+                            <input
+                              type="checkbox"
+                              className="wr-chk"
+                              checked={msg.selected}
+                              onChange={() => {}}
+                              aria-label="选择此消息"
+                            />
+                          </div>
+                          <div style={{ flex: 1, minWidth: 0 }}>
+                            {(msg.speaker || msg.timestamp) && (
+                              <div
+                                className="msg-head"
+                                onClick={(e) =>
+                                  void handleMessageClickToggle(
+                                    idx,
+                                    msg.id,
+                                    !msg.selected,
+                                    e.shiftKey
+                                  )
+                                }
+                              >
+                                <span>{msg.speaker ?? "消息"}</span>
+                                {msg.timestamp && (
+                                  <span className="msg-time">{msg.timestamp}</span>
+                                )}
+                                {msg.is_noise && (
+                                  <span className="badge badge-amber">已识别噪音</span>
+                                )}
+                              </div>
+                            )}
+                            <div className="msg-content">{msg.content}</div>
+                          </div>
+                        </div>
+                      ))
+                    )}
+                  </div>
+
+                  {/* Controllable Attachments Tray with Thumbnails & Bulk Toggle */}
                   {activeBatch.attachments.length > 0 && (
                     <div className="attach-tray">
                       <div className="attach-head">
-                        <span>附件控制（取消勾选即排除出 AI 上下文）</span>
-                        <span className="nums">
-                          {activeBatch.attachments.filter((a) => a.selected).length}/
-                          {activeBatch.attachments.length} 已选
-                        </span>
+                        <span>附件控制（点击预览 · 取消勾选排除）</span>
+                        <div style={{ display: "flex", alignItems: "center", gap: 6 }}>
+                          <button
+                            type="button"
+                            className="btn btn-sm"
+                            style={{ padding: "2px 6px", fontSize: 10.5 }}
+                            onClick={() => void handleToggleAllAttachments()}
+                          >
+                            {activeBatch.attachments.some((a) => a.selected)
+                              ? "全部排除"
+                              : "全部纳入"}
+                          </button>
+                          <span className="nums">
+                            {activeBatch.attachments.filter((a) => a.selected).length}/
+                            {activeBatch.attachments.length} 已选
+                          </span>
+                        </div>
                       </div>
                       <div className="attach-list">
-                        {activeBatch.attachments.map((att) => (
-                          <div
-                            key={att.id}
-                            className={`attach-row ${att.selected ? "" : "excluded"}`}
-                          >
-                            <label className="attach-left">
-                              <input
-                                type="checkbox"
-                                checked={att.selected}
-                                onChange={(e) =>
-                                  void handleToggleAttachment(att.id, e.target.checked)
-                                }
-                              />
-                              <span className="attach-kind-pill">
-                                {att.kind === "image"
-                                  ? "图"
-                                  : att.kind === "video"
-                                    ? "视频"
-                                    : att.kind === "audio"
-                                      ? "语音"
-                                      : "文件"}
-                              </span>
-                              <span className="attach-name" title={att.file_name}>
-                                {att.file_name}
-                              </span>
-                            </label>
-                            <div style={{ display: "flex", alignItems: "center", gap: 5, flexShrink: 0 }}>
-                              {att.kind === "image" && att.selected && (
-                                <span
-                                  className={`badge ${att.ocr_text ? "badge-green" : ""}`}
-                                >
-                                  {att.ocr_text ? "OCR 已识别" : "待 OCR"}
+                        {activeBatch.attachments.map((att) => {
+                          const thumb = thumbCache[att.path];
+                          return (
+                            <div
+                              key={att.id}
+                              className={`attach-row ${att.selected ? "" : "excluded"}`}
+                            >
+                              <div className="attach-left">
+                                <input
+                                  type="checkbox"
+                                  className="wr-chk wr-chk-sm"
+                                  checked={att.selected}
+                                  onChange={(e) =>
+                                    void handleToggleAttachment(att.id, e.target.checked)
+                                  }
+                                />
+                                {att.kind === "image" ? (
+                                  <button
+                                    type="button"
+                                    className="attach-thumb"
+                                    title="点击预览大图与 OCR 文本"
+                                    onClick={() => setLightboxAtt(att)}
+                                  >
+                                    {thumb ? (
+                                      <img src={thumb} alt={att.file_name} />
+                                    ) : (
+                                      <ImageIcon size={13} />
+                                    )}
+                                  </button>
+                                ) : (
+                                  <span className="attach-kind-pill">
+                                    {att.kind === "video"
+                                      ? "视频"
+                                      : att.kind === "audio"
+                                        ? "语音"
+                                        : "文件"}
+                                  </span>
+                                )}
+                                <span className="attach-name" title={att.file_name}>
+                                  {att.file_name}
                                 </span>
-                              )}
-                              <button
-                                type="button"
-                                className="btn btn-sm"
-                                onClick={() => void handleRevealAttachment(att.path)}
-                                title="在访达/资源管理器中定位"
-                              >
-                                <FolderOpen size={11} />
-                                定位
-                              </button>
+                              </div>
+                              <div style={{ display: "flex", alignItems: "center", gap: 5, flexShrink: 0 }}>
+                                {att.kind === "image" && att.selected && (
+                                  <button
+                                    type="button"
+                                    className={`badge badge-btn ${att.ocr_text ? "badge-green" : ""}`}
+                                    onClick={() => setLightboxAtt(att)}
+                                    title="点击查看图片与 OCR 文本"
+                                  >
+                                    {att.ocr_text ? "OCR 已识别" : "待 OCR"}
+                                  </button>
+                                )}
+                                {att.kind === "image" && (
+                                  <button
+                                    type="button"
+                                    className="btn btn-sm"
+                                    style={{ padding: "2px 6px", fontSize: 11 }}
+                                    onClick={() => setLightboxAtt(att)}
+                                  >
+                                    预览
+                                  </button>
+                                )}
+                                <button
+                                  type="button"
+                                  className="btn btn-sm"
+                                  style={{ padding: "2px 6px", fontSize: 11 }}
+                                  onClick={() => void handleRevealAttachment(att.path)}
+                                  title="在访达/资源管理器中定位"
+                                >
+                                  <FolderOpen size={11} />
+                                  定位
+                                </button>
+                              </div>
                             </div>
-                          </div>
-                        ))}
+                          );
+                        })}
                       </div>
                     </div>
                   )}
                 </section>
 
-                {/* Right pane: white-box redaction chips + highlighted preview + restore dock */}
-                <section className="pane">
+                {/* Draggable Split Resizer */}
+                {!isNarrow && (
+                  <div
+                    className={`pane-resizer ${isDraggingSplit ? "dragging" : ""}`}
+                    title="拖拽调整左右栏宽度"
+                    onMouseDown={(e) => {
+                      e.preventDefault();
+                      setIsDraggingSplit(true);
+                    }}
+                  />
+                )}
+
+                {/* Right Pane: Preview (default) / Source + White-box Redaction + Restore */}
+                <section
+                  className={`pane pane-right ${
+                    isNarrow && narrowPane !== "right" ? "narrow-hidden" : ""
+                  }`}
+                >
                   <div className="pane-header">
-                    <span>AI 上下文预览（实时同步至剪贴板与 CLI）</span>
-                    <span
-                      className={`badge ${activeBatch.redacted ? "badge-amber" : ""}`}
-                    >
-                      {activeBatch.redacted
-                        ? `已脱敏 ${activeRedactionCount}/${activeBatch.redaction_map.length} 项`
-                        : "原文模式"}
+                    <span className="pane-header-title">
+                      AI 上下文（点高亮词可单独排除 · 划词可脱敏）
                     </span>
+                    <div className="segmented" role="group" aria-label="预览视图切换">
+                      <button
+                        type="button"
+                        className={`seg-btn ${previewMode === "preview" ? "active" : ""}`}
+                        onClick={() => setPreviewMode("preview")}
+                      >
+                        预览
+                      </button>
+                      <button
+                        type="button"
+                        className={`seg-btn ${previewMode === "source" ? "active" : ""}`}
+                        onClick={() => setPreviewMode("source")}
+                      >
+                        源码
+                      </button>
+                    </div>
                   </div>
 
+                  {/* White-box Redaction Bar */}
                   {(activeBatch.redacted || activeBatch.redaction_map.length > 0) && (
                     <div className="redaction-bar">
                       <button
@@ -1683,6 +2544,7 @@ export default function App() {
                                 >
                                   <input
                                     type="checkbox"
+                                    className="wr-chk wr-chk-sm"
                                     checked={!entry.excluded}
                                     onChange={(e) =>
                                       void handleToggleRedactionEntry(
@@ -1697,9 +2559,7 @@ export default function App() {
                                     {entry.placeholder}
                                   </span>
                                   {entry.hit_count > 0 && (
-                                    <span className="redaction-hits">
-                                      ×{entry.hit_count}
-                                    </span>
+                                    <span className="redaction-hits">×{entry.hit_count}</span>
                                   )}
                                 </label>
                               ))}
@@ -1740,17 +2600,32 @@ export default function App() {
                     </div>
                   )}
 
-                  <div className="pane-body">
-                    <div className="preview-rendered">
-                      {renderHighlightedPreview(
-                        rendered,
-                        activeBatch.redacted,
-                        activeBatch.redaction_map
-                      )}
-                    </div>
+                  {/* Preview / Source Body (also supports selection quick-redact & placeholder click!) */}
+                  <div
+                    className="pane-body"
+                    onMouseUp={handleTextSelectionMouseUp}
+                    onScroll={() => {
+                      setSelectionPopover(null);
+                      setPlaceholderPopover(null);
+                    }}
+                  >
+                    <PreviewPane
+                      batch={activeBatch}
+                      format={format}
+                      rendered={rendered}
+                      mode={previewMode}
+                      onPlaceholderClick={(entry, rect) => {
+                        setSelectionPopover(null);
+                        setPlaceholderPopover({
+                          entry,
+                          x: Math.min(window.innerWidth - 240, Math.max(12, rect.left)),
+                          y: Math.min(window.innerHeight - 120, rect.bottom + 6),
+                        });
+                      }}
+                    />
                   </div>
 
-                  {/* One-click clipboard restore + optional manual box */}
+                  {/* Restore Dock */}
                   {(activeBatch.redacted || activeBatch.redaction_map.length > 0) && (
                     <div className="restore-panel">
                       <div className="restore-header">
@@ -1760,14 +2635,16 @@ export default function App() {
                             type="button"
                             className="btn btn-sm btn-primary"
                             onClick={() => void handleRestoreClipboard()}
-                            title="读取剪贴板中的 AI 回复，本机还原后直接写回剪贴板 (⌘⇧V)"
+                            title={`读取剪贴板中的 AI 回复，本机还原后直接写回剪贴板 (${SHORTCUTS.restore})`}
                           >
                             {restoreCopiedFlag ? (
                               <Check size={12} style={{ color: "var(--ok)" }} />
                             ) : (
                               <RotateCcw size={12} />
                             )}
-                            {restoreCopiedFlag ? "剪贴板已还原" : "一键还原剪贴板 (⌘⇧V)"}
+                            {restoreCopiedFlag
+                              ? "剪贴板已还原"
+                              : `一键还原剪贴板 (${SHORTCUTS.restore})`}
                           </button>
                           <button
                             type="button"
@@ -1809,11 +2686,12 @@ export default function App() {
                           <div className="restore-grid">
                             <textarea
                               className="restore-input"
-                              placeholder="粘贴 AI 生成的含 [人物A] / 【金额1】 回复…"
+                              placeholder="粘贴 AI 生成的含 [人物A] / [金额1] 回复…"
                               value={restoreInput}
                               onChange={(e) => setRestoreInput(e.target.value)}
                             />
                             <button
+                              type="button"
                               className="btn btn-primary btn-sm"
                               disabled={!restoreInput.trim()}
                               onClick={() => void handleRestoreManual()}
@@ -1821,12 +2699,18 @@ export default function App() {
                               <RotateCcw size={12} />
                               还原并复制
                             </button>
-                            <textarea
-                              className="restore-input"
-                              readOnly
-                              placeholder="还原结果将显示于此并写入剪贴板"
-                              value={restoreOutput}
-                            />
+                            <div className="restore-output-box">
+                              {restoreOutput ? (
+                                renderRestoredHighlights(
+                                  restoreOutput,
+                                  activeBatch.redaction_map
+                                )
+                              ) : (
+                                <span style={{ color: "var(--muted)" }}>
+                                  还原结果将高亮显示于此并自动写入剪贴板
+                                </span>
+                              )}
+                            </div>
                           </div>
                         </>
                       )}
@@ -1836,32 +2720,150 @@ export default function App() {
               </div>
             </>
           ) : (
+            /* Guided 3-step Empty State (#12) */
             <div className="empty-state">
               <div className="empty-state-title">
-                从微信多选转发 → 选择「WeChatRelay」，或拖入文件至此窗口
+                将微信聊天整理为结构化 AI 上下文
               </div>
-              <div>
-                自动整理聊天记录并写入剪贴板，同时通过 <code>wechat-relay latest</code>{" "}
-                供你的 AI Agent 直接读取。
+              <div className="empty-steps">
+                <div className="empty-step-card">
+                  <div className="empty-step-num">1</div>
+                  <div className="empty-step-title">微信多选消息</div>
+                  <div className="empty-step-desc">
+                    在微信聊天中长按或右键「多选」，勾选需要整理的对话或截图。
+                  </div>
+                </div>
+                <div className="empty-step-card">
+                  <div className="empty-step-num">2</div>
+                  <div className="empty-step-title">转发到 WeChatRelay</div>
+                  <div className="empty-step-desc">
+                    点左下角「转发 → 转发到其他应用」，选择 WeChatRelay 本地安全解析。
+                  </div>
+                </div>
+                <div className="empty-step-card">
+                  <div className="empty-step-num">3</div>
+                  <div className="empty-step-title">脱敏并粘贴给 AI</div>
+                  <div className="empty-step-desc">
+                    自动写入剪贴板并同步 <code>wechat-relay latest</code>，AI 回复后一键本机还原。
+                  </div>
+                </div>
               </div>
+              <div style={{ display: "flex", gap: 10, flexWrap: "wrap", justifyContent: "center" }}>
+                <button
+                  type="button"
+                  className="btn btn-primary"
+                  onClick={() => void handleImportClipboard()}
+                >
+                  <Clipboard size={14} />
+                  从剪贴板导入聊天
+                </button>
+                <button
+                  type="button"
+                  className="btn"
+                  onClick={() => void handlePickImportFiles()}
+                >
+                  <Upload size={14} />
+                  选择 .zip / .txt / .md 文件
+                </button>
+              </div>
+              {isMacPlatform && (
+                <div className="empty-tip">
+                  <strong>微信里找不到 WeChatRelay？</strong> 在 macOS「系统设置 → 通用 →
+                  登录项与扩展 → 共享」中勾选开启 <code>WeChatRelay</code> 即可显示；也随时可以直接将导出文件拖入此窗口。
+                </div>
+              )}
             </div>
           )}
         </main>
       </div>
 
-      {/* Native 24px Status Bar */}
+      {/* Compact 26px Status Bar (#3, #6) */}
       <footer className="statusbar">
-        <span className="statusbar-left">{statusMsg}</span>
-        <div className="statusbar-right">
+        <div className="statusbar-left">
           <span>约 {tokens} tokens</span>
+          <button
+            type="button"
+            className="cli-pill"
+            onClick={() => void handleCopyCliCommand()}
+            title={
+              cliStatus?.in_path === false
+                ? "CLI 尚未加入 PATH，点击打开设置一键安装"
+                : "点击复制 wechat-relay latest 命令"
+            }
+          >
+            <span
+              className={`cli-dot ${cliStatus?.in_path === false ? "is-warn" : ""}`}
+            />
+            <code>wechat-relay latest</code>
+          </button>
+          {ocrRunning && ocrProgress && (
+            <span style={{ color: "var(--amber-text)" }}>
+              后台 OCR ({ocrProgress.done}/{ocrProgress.total})…
+            </span>
+          )}
+        </div>
+        <div className="statusbar-right">
           <span>
-            CLI: <code>wechat-relay latest</code>
+            {SHORTCUTS.copy} 复制 · {SHORTCUTS.redact} 脱敏 · {SHORTCUTS.restore} 还原 ·{" "}
+            {SHORTCUTS.settings} 设置
           </span>
-          <span>⌘C 复制 · ⌘⇧R 脱敏 · ⌘⇧V 还原 · ⌘, 设置</span>
         </div>
       </footer>
 
-      {/* Floating selection quick-redact button */}
+      {/* Floating Toast Stack (#3) */}
+      {toasts.length > 0 && (
+        <div className="toast-stack" role="status" aria-live="polite">
+          {toasts.map((t) => (
+            <div key={t.id} className={`toast-item ${t.kind}`}>
+              <span style={{ flex: 1 }}>{t.message}</span>
+              {t.actionLabel && t.onAction && (
+                <button
+                  type="button"
+                  className="btn btn-sm"
+                  onClick={() => {
+                    t.onAction?.();
+                    dismissToast(t.id);
+                  }}
+                >
+                  {t.actionLabel}
+                </button>
+              )}
+            </div>
+          ))}
+        </div>
+      )}
+
+      {/* Interactive Placeholder White-box Popover (#10) */}
+      {placeholderPopover && (
+        <div
+          className="placeholder-popover"
+          style={{ left: placeholderPopover.x, top: placeholderPopover.y }}
+          onClick={(e) => e.stopPropagation()}
+        >
+          <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center" }}>
+            <span className="redaction-placeholder">
+              {placeholderPopover.entry.placeholder}
+            </span>
+            <span className="badge nums">命中 ×{placeholderPopover.entry.hit_count}</span>
+          </div>
+          <div style={{ color: "var(--text-secondary)", lineHeight: 1.45 }}>
+            原词：<strong style={{ color: "var(--text)" }}>{placeholderPopover.entry.original}</strong>
+          </div>
+          <button
+            type="button"
+            className="btn btn-sm"
+            onClick={() => {
+              const ph = placeholderPopover.entry.placeholder;
+              setPlaceholderPopover(null);
+              void handleToggleRedactionEntry(ph, true, true);
+            }}
+          >
+            排除此脱敏（恢复原文）
+          </button>
+        </div>
+      )}
+
+      {/* Floating selection quick-redact button (#4) */}
       {selectionPopover && (
         <button
           type="button"
@@ -1882,7 +2884,7 @@ export default function App() {
       {isDragOver && (
         <div className="drop-overlay">
           <Upload size={26} />
-          <div>释放以导入 .zip / .txt / .md 聊天记录</div>
+          <div>释放以导入 .zip / .txt / .md / 图片聊天记录</div>
         </div>
       )}
 
@@ -1901,13 +2903,13 @@ export default function App() {
               const { batch, index } = contextMenu;
               setContextMenu(null);
               const peer = index > 0 ? batches[index - 1] : batches[index + 1];
-              if (peer) {
-                void handleMergePair(batch, peer);
-              }
+              if (peer) void handleMergePair(batch, peer);
             }}
           >
             <Layers size={13} />
-            {contextMenu.index === 0 ? "合并下一批（按时间正序）" : "合并到上一批（按时间正序）"}
+            {contextMenu.index === 0
+              ? "合并下一批（按时间正序）"
+              : "合并到上一批（按时间正序）"}
           </button>
           <button
             type="button"
@@ -1936,7 +2938,111 @@ export default function App() {
         </div>
       )}
 
-      {/* Settings Drawer */}
+      {/* Attachment Image & OCR Lightbox (#9) */}
+      {lightboxAtt && (
+        <div
+          className="modal-backdrop"
+          onClick={(e) => {
+            if (e.target === e.currentTarget) setLightboxAtt(null);
+          }}
+        >
+          <div className="lightbox-card" role="dialog" aria-modal="true">
+            <div className="modal-header">
+              <div className="modal-title" style={{ overflow: "hidden", textOverflow: "ellipsis" }}>
+                附件预览 · {lightboxAtt.file_name}
+              </div>
+              <button
+                type="button"
+                className="icon-btn"
+                onClick={() => setLightboxAtt(null)}
+                aria-label="关闭预览"
+              >
+                ×
+              </button>
+            </div>
+            <div className="modal-body">
+              <div className="lightbox-img-box">
+                {thumbCache[lightboxAtt.path] ? (
+                  <img src={thumbCache[lightboxAtt.path]} alt={lightboxAtt.file_name} />
+                ) : (
+                  <div style={{ padding: 36, color: "var(--muted)", fontSize: 12 }}>
+                    暂无法直接渲染原图，请点击下方「在访达/资源管理器中定位」查看
+                  </div>
+                )}
+              </div>
+
+              <div className="lightbox-ocr-box">
+                <div
+                  style={{
+                    display: "flex",
+                    justifyContent: "space-between",
+                    alignItems: "center",
+                    marginBottom: 6,
+                  }}
+                >
+                  <span style={{ fontSize: 11.5, fontWeight: 600, color: "var(--text-secondary)" }}>
+                    离线 OCR 识别文本
+                  </span>
+                  {lightboxAtt.ocr_text && (
+                    <button
+                      type="button"
+                      className="btn btn-sm"
+                      onClick={() => {
+                        void invokeCmd("copy_text", { text: lightboxAtt.ocr_text ?? "" })
+                          .then(() => pushToast("已复制该图片的 OCR 识别文本"))
+                          .catch(() => {});
+                      }}
+                    >
+                      <Copy size={11} />
+                      复制 OCR
+                    </button>
+                  )}
+                </div>
+                <div
+                  style={{
+                    fontSize: 12,
+                    lineHeight: 1.55,
+                    whiteSpace: "pre-wrap",
+                    color: lightboxAtt.ocr_text ? "var(--text)" : "var(--muted)",
+                  }}
+                >
+                  {lightboxAtt.ocr_text?.trim() || "尚未识别文字（可在顶部点击「离线 OCR」识别）"}
+                </div>
+              </div>
+            </div>
+            <div className="modal-footer" style={{ justifyContent: "space-between" }}>
+              <div style={{ display: "flex", gap: 6 }}>
+                <button
+                  type="button"
+                  className="btn btn-sm"
+                  onClick={() =>
+                    void handleToggleAttachment(lightboxAtt.id, !lightboxAtt.selected)
+                  }
+                >
+                  {lightboxAtt.selected ? "排除此图片（不发给 AI）" : "重新纳入此图片"}
+                </button>
+                <button
+                  type="button"
+                  className="btn btn-sm"
+                  onClick={() => void handleRevealAttachment(lightboxAtt.path)}
+                >
+                  <FolderOpen size={12} />
+                  定位原文件
+                </button>
+              </div>
+              <button
+                type="button"
+                className="btn btn-primary btn-sm"
+                onClick={() => setLightboxAtt(null)}
+              >
+                完成
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Grouped Settings Drawer with Toggle Switches (#13, #14) */}
       {settingsOpen && settings && (
         <div
           className="drawer-backdrop"
@@ -1958,252 +3064,224 @@ export default function App() {
             </div>
 
             <div className="settings-body">
-              {/* 0. Appearance Theme (System / Light / Dark) */}
-              <div className="settings-item">
-                <div className="settings-row">
-                  <div>
-                    <div className="settings-label">外观主题</div>
-                    <div className="settings-desc">
-                      支持浅色、深色或跟随系统，并同步原生窗口标题栏外观。
+              {/* Group 1: General & Appearance */}
+              <div className="settings-group">
+                <div className="settings-group-title">常规与外观</div>
+
+                <div className="settings-item">
+                  <div className="settings-row">
+                    <div>
+                      <div className="settings-label">外观主题</div>
+                      <div className="settings-desc">支持浅色、深色或跟随系统</div>
+                    </div>
+                    <div className="segmented" role="group" aria-label="外观主题">
+                      {(
+                        [
+                          ["system", "系统"],
+                          ["light", "浅色"],
+                          ["dark", "深色"],
+                        ] as [ThemeMode, string][]
+                      ).map(([val, label]) => (
+                        <button
+                          key={val}
+                          type="button"
+                          className={`seg-btn ${themeMode === val ? "active" : ""}`}
+                          onClick={() => void handleSetTheme(val)}
+                        >
+                          {label}
+                        </button>
+                      ))}
                     </div>
                   </div>
                 </div>
-                <div
-                  className="segmented"
-                  role="group"
-                  aria-label="外观主题"
-                  style={{ alignSelf: "flex-start" }}
-                >
-                  {(
-                    [
-                      ["system", "跟随系统"],
-                      ["light", "浅色"],
-                      ["dark", "深色"],
-                    ] as [ThemeMode, string][]
-                  ).map(([val, label]) => (
-                    <button
-                      key={val}
-                      type="button"
-                      className={`seg-btn ${themeMode === val ? "active" : ""}`}
-                      onClick={() => void handleSetTheme(val)}
-                    >
-                      {label}
-                    </button>
-                  ))}
-                </div>
-              </div>
 
-              {/* 1. auto_copy_markdown (moved here from topbar) */}
-              <div className="settings-item">
                 <label className="settings-row">
                   <div>
                     <div className="settings-label">转发后自动复制 Markdown</div>
                     <div className="settings-desc">
-                      微信转发或调整筛选后，自动将最新上下文写入系统剪贴板。
+                      微信转发或调整筛选后，自动将最新上下文写入剪贴板。
                     </div>
                   </div>
-                  <input
-                    type="checkbox"
-                    checked={settings.auto_copy_markdown}
-                    onChange={(e) =>
-                      void updateSettings(
-                        { auto_copy_markdown: e.target.checked },
-                        e.target.checked
-                          ? "已开启：转发后自动复制 Markdown"
-                          : "已关闭：转发后不自动覆盖剪贴板"
-                      )
-                    }
-                  />
+                  <span className="wr-switch">
+                    <input
+                      type="checkbox"
+                      checked={settings.auto_copy_markdown}
+                      onChange={(e) =>
+                        void updateSettings(
+                          { auto_copy_markdown: e.target.checked },
+                          e.target.checked
+                            ? "已开启：转发后自动复制 Markdown"
+                            : "已关闭：转发后不自动覆盖剪贴板"
+                        )
+                      }
+                    />
+                    <span className="wr-switch-track" />
+                  </span>
                 </label>
-              </div>
 
-              {/* 2. close_to_tray */}
-              <div className="settings-item">
                 <label className="settings-row">
                   <div>
                     <div className="settings-label">关闭窗口时隐藏到菜单栏常驻</div>
                     <div className="settings-desc">
-                      保留轻量后台监听微信转发，开启自动脱敏也能秒级静默复制；关闭则点红叉直接退出。
+                      保留轻量后台监听微信转发，开启自动脱敏也能秒级静默复制。
                     </div>
                   </div>
-                  <input
-                    type="checkbox"
-                    checked={settings.close_to_tray}
-                    onChange={(e) =>
-                      void updateSettings(
-                        { close_to_tray: e.target.checked },
-                        e.target.checked
-                          ? "已开启：关闭窗口时隐藏到菜单栏"
-                          : "已关闭：关闭窗口即退出程序"
-                      )
-                    }
-                  />
+                  <span className="wr-switch">
+                    <input
+                      type="checkbox"
+                      checked={settings.close_to_tray}
+                      onChange={(e) =>
+                        void updateSettings(
+                          { close_to_tray: e.target.checked },
+                          e.target.checked
+                            ? "已开启：关闭窗口时隐藏到菜单栏"
+                            : "已关闭：关闭窗口即退出程序"
+                        )
+                      }
+                    />
+                    <span className="wr-switch-track" />
+                  </span>
                 </label>
-              </div>
 
-              {/* 3. auto_redact_on_import */}
-              <div className="settings-item">
-                <label className="settings-row">
-                  <div>
-                    <div className="settings-label">导入时默认自动脱敏</div>
-                    <div className="settings-desc">
-                      自动替换人名、手机号、邮箱、金额与机构；脱敏编号稳定锁定不漂移。
-                    </div>
-                  </div>
-                  <input
-                    type="checkbox"
-                    checked={settings.auto_redact_on_import}
-                    onChange={(e) =>
-                      void updateSettings(
-                        { auto_redact_on_import: e.target.checked },
-                        e.target.checked
-                          ? "已开启：导入时默认自动脱敏"
-                          : "已关闭：导入时保留原文"
-                      )
-                    }
-                  />
-                </label>
-              </div>
-
-              {/* 4. popup_on_import */}
-              <div className="settings-item">
                 <label className="settings-row">
                   <div>
                     <div className="settings-label">导入时自动弹出工作台</div>
                     <div className="settings-desc">
-                      微信转发新批次后自动唤起主窗口，便于核对脱敏结果或筛选消息。
+                      微信转发新批次后自动唤起主窗口，便于核对脱敏结果。
                     </div>
                   </div>
-                  <input
-                    type="checkbox"
-                    checked={settings.popup_on_import}
-                    onChange={(e) =>
-                      void updateSettings({ popup_on_import: e.target.checked })
-                    }
-                  />
+                  <span className="wr-switch">
+                    <input
+                      type="checkbox"
+                      checked={settings.popup_on_import}
+                      onChange={(e) =>
+                        void updateSettings({ popup_on_import: e.target.checked })
+                      }
+                    />
+                    <span className="wr-switch-track" />
+                  </span>
                 </label>
               </div>
 
-              {/* 5. auto_ocr_images (non-blocking async) */}
-              <div className="settings-item">
+              {/* Group 2: Privacy & Redaction */}
+              <div className="settings-group">
+                <div className="settings-group-title">隐私与脱敏</div>
+
+                <label className="settings-row">
+                  <div>
+                    <div className="settings-label">导入时默认自动脱敏</div>
+                    <div className="settings-desc">
+                      自动替换人名、手机号、邮箱、金额与机构，编号锁定不漂移。
+                    </div>
+                  </div>
+                  <span className="wr-switch">
+                    <input
+                      type="checkbox"
+                      checked={settings.auto_redact_on_import}
+                      onChange={(e) =>
+                        void updateSettings(
+                          { auto_redact_on_import: e.target.checked },
+                          e.target.checked
+                            ? "已开启：导入时默认自动脱敏"
+                            : "已关闭：导入时保留原文"
+                        )
+                      }
+                    />
+                    <span className="wr-switch-track" />
+                  </span>
+                </label>
+
                 <label className="settings-row">
                   <div>
                     <div className="settings-label">导入时后台自动离线 OCR</div>
                     <div className="settings-desc">
-                      先在百毫秒内完成文字复制，再于后台异步离线识别图片并增量更新，随时可取消。
+                      百毫秒内先完成文字复制，再于后台异步离线识别图片并增量更新。
                     </div>
                   </div>
-                  <input
-                    type="checkbox"
-                    checked={settings.auto_ocr_images}
-                    onChange={(e) =>
-                      void updateSettings({ auto_ocr_images: e.target.checked })
-                    }
-                  />
-                </label>
-              </div>
-
-              {/* 6. History retention */}
-              <div className="settings-item">
-                <div className="settings-row">
-                  <div>
-                    <div className="settings-label">历史自动清理</div>
-                    <div className="settings-desc">按天数自动清理过期的本地聊天批次。</div>
-                  </div>
-                  <select
-                    className="btn select-native btn-sm"
-                    value={settings.history_retention_days}
-                    onChange={(e) =>
-                      void updateSettings(
-                        { history_retention_days: Number(e.target.value) },
-                        "已更新历史自动清理策略"
-                      )
-                    }
-                  >
-                    <option value={0}>关闭</option>
-                    <option value={7}>7 天</option>
-                    <option value={30}>30 天</option>
-                  </select>
-                </div>
-                <div>
-                  <button
-                    type="button"
-                    className="btn btn-danger btn-sm"
-                    onClick={() => setConfirmDialog({ kind: "clear-all" })}
-                  >
-                    <Trash2 size={12} />
-                    清空全部历史
-                  </button>
-                </div>
-              </div>
-
-              {/* 7. custom_redact_terms */}
-              <div className="settings-item">
-                <div className="settings-label">自定义敏感词</div>
-                <div className="settings-desc">
-                  优先脱敏以下词条（也可在左栏正文中划词一键添加）。
-                </div>
-                <div className="redaction-add-row">
-                  <input
-                    type="text"
-                    className="field-input"
-                    placeholder="输入敏感词后回车添加"
-                    value={newTermInput}
-                    onChange={(e) => setNewTermInput(e.target.value)}
-                    onKeyDown={(e) => {
-                      if (e.key === "Enter") {
-                        e.preventDefault();
-                        void handleAddSettingTerm();
+                  <span className="wr-switch">
+                    <input
+                      type="checkbox"
+                      checked={settings.auto_ocr_images}
+                      onChange={(e) =>
+                        void updateSettings({ auto_ocr_images: e.target.checked })
                       }
-                    }}
-                  />
-                  <button
-                    type="button"
-                    className="btn btn-sm"
-                    disabled={!newTermInput.trim()}
-                    onClick={() => void handleAddSettingTerm()}
-                  >
-                    添加
-                  </button>
-                </div>
-                {settings.custom_redact_terms.length > 0 && (
-                  <div className="term-chips">
-                    {settings.custom_redact_terms.map((term) => (
-                      <span key={term} className="term-chip">
-                        {term}
-                        <button
-                          type="button"
-                          aria-label={`移除 ${term}`}
-                          onClick={() =>
-                            void handleAddOrRemoveTerm(
-                              settings.custom_redact_terms.filter((t) => t !== term)
-                            )
-                          }
-                        >
-                          ×
-                        </button>
-                      </span>
-                    ))}
+                    />
+                    <span className="wr-switch-track" />
+                  </span>
+                </label>
+
+                <div className="settings-item">
+                  <div className="settings-label">自定义敏感词</div>
+                  <div className="settings-desc">
+                    优先脱敏以下词条（也可在左栏/右栏划词一键添加）。
                   </div>
-                )}
+                  <div className="redaction-add-row">
+                    <input
+                      type="text"
+                      className="field-input"
+                      placeholder="输入敏感词后回车添加"
+                      value={newTermInput}
+                      onChange={(e) => setNewTermInput(e.target.value)}
+                      onKeyDown={(e) => {
+                        if (e.key === "Enter") {
+                          e.preventDefault();
+                          void handleAddSettingTerm();
+                        }
+                      }}
+                    />
+                    <button
+                      type="button"
+                      className="btn btn-sm"
+                      disabled={!newTermInput.trim()}
+                      onClick={() => void handleAddSettingTerm()}
+                    >
+                      添加
+                    </button>
+                  </div>
+                  {settings.custom_redact_terms.length > 0 && (
+                    <div className="term-chips">
+                      {settings.custom_redact_terms.map((term) => (
+                        <span key={term} className="term-chip">
+                          {term}
+                          <button
+                            type="button"
+                            aria-label={`移除 ${term}`}
+                            onClick={() =>
+                              void handleAddOrRemoveTerm(
+                                settings.custom_redact_terms.filter((t) => t !== term)
+                              )
+                            }
+                          >
+                            ×
+                          </button>
+                        </span>
+                      ))}
+                    </div>
+                  )}
+                </div>
               </div>
 
-              {/* 8. Transparent Agent Skill & CLI */}
-              <div className="settings-item">
+              {/* Group 3: AI Integration (CLI & Skill) */}
+              <div className="settings-group">
+                <div className="settings-group-title">AI 集成（CLI &amp; Skill）</div>
+
                 <label className="settings-row">
                   <div>
                     <div className="settings-label">启动时自动同步 Agent Skill</div>
                     <div className="settings-desc">
-                      仅更新官方引导模板；若检测到你手动修改过 Skill 内容将跳过覆盖。
+                      仅更新官方引导模板；检测到手动修改过将自动跳过保护。
                     </div>
                   </div>
-                  <input
-                    type="checkbox"
-                    checked={settings.auto_install_skill}
-                    onChange={(e) =>
-                      void updateSettings({ auto_install_skill: e.target.checked })
-                    }
-                  />
+                  <span className="wr-switch">
+                    <input
+                      type="checkbox"
+                      checked={settings.auto_install_skill}
+                      onChange={(e) =>
+                        void updateSettings({ auto_install_skill: e.target.checked })
+                      }
+                    />
+                    <span className="wr-switch-track" />
+                  </span>
                 </label>
 
                 <div className="cli-status-box">
@@ -2230,7 +3308,6 @@ export default function App() {
                         </span>
                       </div>
                     ))}
-
                   <div style={{ display: "flex", gap: 6, flexWrap: "wrap" }}>
                     <button
                       type="button"
@@ -2276,7 +3353,6 @@ export default function App() {
                       已安装至：<code>{cliStatus.installed_path}</code>
                     </div>
                   )}
-
                   {cliStatus?.path_hint && (
                     <div>
                       <div className="settings-desc" style={{ marginBottom: 4 }}>
@@ -2285,8 +3361,7 @@ export default function App() {
                       <code className="cli-hint-code">{cliStatus.path_hint}</code>
                     </div>
                   )}
-
-                  <div style={{ display: "flex", gap: 6, flexWrap: "wrap" }}>
+                  <div>
                     <button
                       type="button"
                       className="btn btn-sm"
@@ -2304,9 +3379,43 @@ export default function App() {
                 </div>
               </div>
 
-              {/* 9. Software update (in-app download + signature check + auto install) */}
-              <div className="settings-item">
-                <div className="settings-label">软件更新（应用内自动安装）</div>
+              {/* Group 4: Storage & Updates */}
+              <div className="settings-group">
+                <div className="settings-group-title">存储与更新</div>
+
+                <div className="settings-item">
+                  <div className="settings-row">
+                    <div>
+                      <div className="settings-label">历史自动清理</div>
+                      <div className="settings-desc">按天数自动清理过期本地聊天批次。</div>
+                    </div>
+                    <select
+                      className="btn select-native btn-sm"
+                      value={settings.history_retention_days}
+                      onChange={(e) =>
+                        void updateSettings(
+                          { history_retention_days: Number(e.target.value) },
+                          "已更新历史自动清理策略"
+                        )
+                      }
+                    >
+                      <option value={0}>关闭</option>
+                      <option value={7}>7 天</option>
+                      <option value={30}>30 天</option>
+                    </select>
+                  </div>
+                  <div>
+                    <button
+                      type="button"
+                      className="btn btn-danger btn-sm"
+                      onClick={() => setConfirmDialog({ kind: "clear-all" })}
+                    >
+                      <Trash2 size={12} />
+                      清空全部历史
+                    </button>
+                  </div>
+                </div>
+
                 <div
                   className={`update-card ${
                     updateStatus.kind === "ready_to_install" ||
@@ -2338,7 +3447,7 @@ export default function App() {
                     {updateStatus.kind === "error" &&
                       `自动更新失败：${updateStatus.message}`}
                     {updateStatus.kind === "idle" &&
-                      `当前版本 v${pkgJson.version} · 启动时会自动检查并在应用内静默下载新版本`}
+                      `当前版本 v${pkgJson.version} · 启动时会自动检查并在应用内静默下载`}
                   </div>
 
                   {updateStatus.kind === "downloading" && (
@@ -2462,7 +3571,7 @@ export default function App() {
         </div>
       )}
 
-      {/* Confirmation modal (delete batch / clear all history) */}
+      {/* Confirmation modal */}
       {confirmDialog && (
         <div
           className="modal-backdrop"
@@ -2473,7 +3582,11 @@ export default function App() {
           <div className="modal-card modal-card-sm" role="dialog" aria-modal="true">
             <div className="modal-header">
               <div className="modal-title">
-                {confirmDialog.kind === "clear-all" ? "清空全部历史" : "删除批次"}
+                {confirmDialog.kind === "clear-all"
+                  ? "清空全部历史"
+                  : confirmDialog.kind === "delete-multi"
+                    ? "批量删除批次"
+                    : "删除批次"}
               </div>
               <button
                 type="button"
@@ -2487,7 +3600,9 @@ export default function App() {
               <p className="modal-desc">
                 {confirmDialog.kind === "clear-all"
                   ? "确定要永久删除本地所有聊天批次及临时导出文件吗？此操作不可撤销。"
-                  : `确定要删除批次「${confirmDialog.batch.title}」吗？此操作不可撤销。`}
+                  : confirmDialog.kind === "delete-multi"
+                    ? `确定要删除已选中的 ${confirmDialog.ids.length} 个批次吗？此操作不可撤销。`
+                    : `确定要删除批次「${confirmDialog.batch.title}」吗？此操作不可撤销。`}
               </p>
             </div>
             <div className="modal-footer">
@@ -2517,14 +3632,15 @@ export default function App() {
         initialScreenshots={[]}
         meta={{
           format,
+          previewMode,
           batchesCount: batches.length,
           hasActiveBatch: Boolean(activeBatch),
         }}
         onClose={() => setFeedbackOpen(false)}
         onSubmitted={(id, savedContact) =>
-          setStatusMsg(
+          pushToast(
             `${id ? `感谢反馈！已收到（编号 #${id}）` : "感谢反馈，我们已收到！"}${
-              savedContact ? "，联系方式已记住，下次无需重复填写" : ""
+              savedContact ? "，联系方式已记住" : ""
             }`
           )
         }

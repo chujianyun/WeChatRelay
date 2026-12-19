@@ -12,12 +12,12 @@ final class ShareViewController: NSViewController {
     private let iconView = NSImageView()
     private let titleLabel = NSTextField(labelWithString: "正在提取微信聊天记录…")
     private let detailLabel = NSTextField(wrappingLabelWithString: "即将送入 WeChatRelay 处理")
-    private let workbenchButton = NSButton(title: "打开工作台（脱敏）", target: nil, action: nil)
+    private let workbenchButton = NSButton(title: "打开工作台脱敏", target: nil, action: nil)
     private let closeButton = NSButton(title: "完成", target: nil, action: nil)
     private var autoDismissTask: Task<Void, Never>?
 
     override func loadView() {
-        let container = NSView(frame: NSRect(x: 0, y: 0, width: 396, height: 138))
+        let container = NSView(frame: NSRect(x: 0, y: 0, width: 396, height: 158))
         container.wantsLayer = true
 
         iconView.translatesAutoresizingMaskIntoConstraints = false
@@ -37,6 +37,7 @@ final class ShareViewController: NSViewController {
         workbenchButton.translatesAutoresizingMaskIntoConstraints = false
         workbenchButton.bezelStyle = .rounded
         workbenchButton.controlSize = .small
+        workbenchButton.keyEquivalent = "\r"
         workbenchButton.target = self
         workbenchButton.action = #selector(openWorkbench)
         workbenchButton.isHidden = true
@@ -76,7 +77,7 @@ final class ShareViewController: NSViewController {
         ])
 
         self.view = container
-        self.preferredContentSize = NSSize(width: 396, height: 138)
+        self.preferredContentSize = NSSize(width: 396, height: 158)
     }
 
     override func viewDidAppear() {
@@ -226,8 +227,8 @@ final class ShareViewController: NSViewController {
             workbenchButton.isHidden = false
             closeButton.isHidden = false
         } else {
-            titleLabel.stringValue = "已开启自动脱敏（未复制原文）"
-            detailLabel.stringValue = "WeChatRelay 后台未运行，为保护隐私未复制原文。点「打开工作台（脱敏）」即可自动处理，开启菜单栏常驻可实现秒级静默脱敏。"
+            titleLabel.stringValue = "已开启自动脱敏 · 未复制原文"
+            detailLabel.stringValue = "后台未运行，为保护隐私暂未写入剪贴板。点下方按钮打开工作台即可本地脱敏；开启菜单栏常驻可秒级静默处理。"
             workbenchButton.isHidden = false
             closeButton.isHidden = false
         }
