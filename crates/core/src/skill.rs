@@ -823,11 +823,13 @@ fn is_dir_writable(dir: &Path, create_if_missing: bool) -> bool {
     }
 }
 
+#[cfg(not(target_os = "windows"))]
 enum RcUpdateOutcome {
     AlreadyConfigured(PathBuf),
     Updated(PathBuf),
 }
 
+#[cfg(not(target_os = "windows"))]
 fn ensure_shell_rc_path(
     home: &Path,
     local_bin_dir: &Path,
@@ -1309,6 +1311,7 @@ mod tests {
         ]
     }
 
+    #[cfg(unix)]
     #[test]
     fn detects_cli_in_user_shell_path_under_minimal_gui_path() {
         let tmp = TempDir::new().unwrap();
@@ -1412,6 +1415,39 @@ mod tests {
     }
 
     #[test]
+    fn detects_cli_in_windows_registry_path_under_minimal_process_path() {
+        let tmp = TempDir::new().unwrap();
+        let home = tmp.path().join("home");
+        let local_bin = home.join(".local").join("bin");
+        fs::create_dir_all(&local_bin).unwrap();
+        let bundled = make_fake_cli_binary(&tmp.path().join("bundle"));
+        let target = local_bin.join(cli_binary_name());
+        link_or_copy_binary(&bundled, &target).unwrap();
+
+        let ctx = CliEnvContext {
+            home_dir: Some(home),
+            process_path: minimal_gui_path(),
+            login_shell_path: vec![],
+            shell_path: None,
+            bundled_cli_path: Some(bundled),
+            system_bin_dirs: vec![],
+            windows_registry_path: vec![local_bin],
+        };
+
+        let status = check_cli_status_with_env(&ctx);
+        assert!(
+            status.in_path,
+            "expected in_path=true when windows_registry_path includes ~/.local/bin"
+        );
+        assert_eq!(status.state, CliInstallState::Ready);
+        assert_eq!(
+            status.resolved_path.as_deref(),
+            Some(target.to_string_lossy().as_ref())
+        );
+    }
+
+    #[cfg(unix)]
+    #[test]
     fn install_falls_back_to_local_bin_and_updates_zshrc_idempotently() {
         let tmp = TempDir::new().unwrap();
         let home = tmp.path().join("home");
@@ -1453,6 +1489,7 @@ mod tests {
         );
     }
 
+    #[cfg(unix)]
     #[test]
     fn install_preserves_existing_user_local_bin_export_without_duplicate() {
         let tmp = TempDir::new().unwrap();
@@ -1482,6 +1519,7 @@ mod tests {
         );
     }
 
+    #[cfg(unix)]
     #[test]
     fn install_supports_bash_and_fish_config_syntax() {
         // Bash case
