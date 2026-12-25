@@ -45,14 +45,188 @@ let mockState: {
   settings: AppSettings;
   batches: ChatBatch[];
   emptyMode: boolean;
+  cliStatus: CliInstallStatus;
+  cliSimulateReadonlyError: boolean;
 } | null = null;
+
+function buildMockCliMeta(shell: string) {
+  switch (shell) {
+    case "bash":
+      return {
+        shell_name: "bash",
+        rc_file_path: "/Users/liuwangyang/.bash_profile",
+        manual_command: `echo 'export PATH="$HOME/.local/bin:$PATH"' >> ~/.bash_profile && source ~/.bash_profile`,
+        reload_command: "source ~/.bash_profile",
+      };
+    case "fish":
+      return {
+        shell_name: "fish",
+        rc_file_path: "/Users/liuwangyang/.config/fish/config.fish",
+        manual_command: `fish_add_path -m "$HOME/.local/bin"`,
+        reload_command: "source ~/.config/fish/config.fish",
+      };
+    case "powershell":
+      return {
+        shell_name: "powershell",
+        rc_file_path: null,
+        manual_command: "请将 %USERPROFILE%\\.local\\bin 加入用户环境变量 Path 后重新打开终端",
+        reload_command: null,
+      };
+    default:
+      return {
+        shell_name: "zsh",
+        rc_file_path: "/Users/liuwangyang/.zshrc",
+        manual_command: `echo 'export PATH="$HOME/.local/bin:$PATH"' >> ~/.zshrc && source ~/.zshrc`,
+        reload_command: "source ~/.zshrc",
+      };
+  }
+}
+
+function buildInitialMockCliStatus(params: URLSearchParams): {
+  status: CliInstallStatus;
+  readonlyError: boolean;
+} {
+  const cliStateParam = params.get("cliState") ?? "ready";
+  const shellParam = params.get("shell") ?? "zsh";
+  const meta = buildMockCliMeta(shellParam);
+  const localBin = "/Users/liuwangyang/.local/bin/wechat-relay";
+  const brewBin = "/opt/homebrew/bin/wechat-relay";
+  const bundled = "/Applications/WeChatRelay.app/Contents/MacOS/wechat-relay";
+
+  if (cliStateParam === "not_installed") {
+    return {
+      readonlyError: false,
+      status: {
+        in_path: false,
+        state: "not_installed",
+        resolved_path: null,
+        bundled_path: bundled,
+        installed_path: null,
+        local_bin_in_path: false,
+        path_hint: meta.manual_command,
+        shell_name: meta.shell_name,
+        rc_file_path: meta.rc_file_path,
+        install_strategy: null,
+        manual_command: meta.manual_command,
+        reload_command: meta.reload_command,
+        error_message: null,
+      },
+    };
+  }
+  if (cliStateParam === "installed_not_in_path") {
+    return {
+      readonlyError: false,
+      status: {
+        in_path: false,
+        state: "installed_not_in_path",
+        resolved_path: null,
+        bundled_path: bundled,
+        installed_path: localBin,
+        local_bin_in_path: false,
+        path_hint: meta.manual_command,
+        shell_name: meta.shell_name,
+        rc_file_path: meta.rc_file_path,
+        install_strategy: null,
+        manual_command: meta.manual_command,
+        reload_command: meta.reload_command,
+        error_message: null,
+      },
+    };
+  }
+  if (cliStateParam === "error") {
+    return {
+      readonlyError: true,
+      status: {
+        in_path: false,
+        state: "installed_not_in_path",
+        resolved_path: null,
+        bundled_path: bundled,
+        installed_path: localBin,
+        local_bin_in_path: false,
+        path_hint: meta.manual_command,
+        shell_name: meta.shell_name,
+        rc_file_path: meta.rc_file_path,
+        install_strategy: "local_bin_only",
+        manual_command: meta.manual_command,
+        reload_command: meta.reload_command,
+        error_message: `CLI 已安装，但无法自动写入 ${meta.rc_file_path ? meta.rc_file_path.replace(/^\/Users\/[^/]+/, "~") : "Shell 配置文件"}（Permission denied），请复制下方命令手动配置`,
+      },
+    };
+  }
+  if (cliStateParam === "configured_pending_shell") {
+    return {
+      readonlyError: false,
+      status: {
+        in_path: true,
+        state: "configured_pending_shell",
+        resolved_path: localBin,
+        bundled_path: bundled,
+        installed_path: localBin,
+        local_bin_in_path: true,
+        path_hint: null,
+        shell_name: meta.shell_name,
+        rc_file_path: meta.rc_file_path,
+        install_strategy: "shell_rc_updated",
+        manual_command: null,
+        reload_command: meta.reload_command,
+        error_message: null,
+      },
+    };
+  }
+  if (cliStateParam === "bundled_missing") {
+    return {
+      readonlyError: false,
+      status: {
+        in_path: false,
+        state: "bundled_missing",
+        resolved_path: null,
+        bundled_path: null,
+        installed_path: null,
+        local_bin_in_path: false,
+        path_hint: null,
+        shell_name: meta.shell_name,
+        rc_file_path: meta.rc_file_path,
+        install_strategy: null,
+        manual_command: null,
+        reload_command: meta.reload_command,
+        error_message: null,
+      },
+    };
+  }
+  return {
+    readonlyError: false,
+    status: {
+      in_path: true,
+      state: "ready",
+      resolved_path: brewBin,
+      bundled_path: bundled,
+      installed_path: brewBin,
+      local_bin_in_path: true,
+      path_hint: null,
+      shell_name: meta.shell_name,
+      rc_file_path: meta.rc_file_path,
+      install_strategy: "existing_path_dir",
+      manual_command: null,
+      reload_command: meta.reload_command,
+      error_message: null,
+    },
+  };
+}
 
 function getMockState() {
   if (mockState) return mockState;
   const now = Date.now();
-  const emptyMode =
-    typeof window !== "undefined" &&
-    new URLSearchParams(window.location.search).get("empty") === "1";
+  const params =
+    typeof window !== "undefined"
+      ? new URLSearchParams(window.location.search)
+      : new URLSearchParams();
+  const emptyMode = params.get("empty") === "1";
+  const themeParam = params.get("theme");
+  const initialTheme: AppSettings["theme"] =
+    themeParam === "dark" || themeParam === "light" || themeParam === "system"
+      ? themeParam
+      : "light";
+  const cliInit = buildInitialMockCliStatus(params);
 
   const b1: ChatBatch = {
     id: "preview-b1",
@@ -233,11 +407,13 @@ function getMockState() {
       auto_check_updates: true,
       history_retention_days: 30,
       close_to_tray: true,
-      theme: "light",
+      theme: initialTheme,
       relay_feedback_effect: "quantum_portal",
       relay_feedback_sound: true,
     },
     batches: emptyMode ? [] : [b1, b2, b3],
+    cliStatus: cliInit.status,
+    cliSimulateReadonlyError: cliInit.readonlyError,
   };
   return mockState;
 }
@@ -498,15 +674,39 @@ async function mockInvoke<T>(cmd: string, args: Record<string, unknown> = {}): P
       return res as T;
     }
     case "check_cli_status": {
-      const res: CliInstallStatus = {
+      return structuredClone(st.cliStatus) as T;
+    }
+    case "install_cli_to_path": {
+      if (st.cliStatus.state === "bundled_missing") {
+        throw new Error(
+          "未找到内置 wechat-relay 可执行文件，请先将 WeChatRelay.app 拖入「应用程序」目录"
+        );
+      }
+      if (st.cliSimulateReadonlyError) {
+        return structuredClone(st.cliStatus) as T;
+      }
+      const meta = buildMockCliMeta(st.cliStatus.shell_name ?? "zsh");
+      const localBin = "/Users/liuwangyang/.local/bin/wechat-relay";
+      if (st.cliStatus.state === "ready") {
+        return structuredClone(st.cliStatus) as T;
+      }
+      st.cliStatus = {
         in_path: true,
-        resolved_path: "/usr/local/bin/wechat-relay",
-        bundled_path: null,
-        installed_path: "/usr/local/bin/wechat-relay",
+        state: "configured_pending_shell",
+        resolved_path: localBin,
+        bundled_path: "/Applications/WeChatRelay.app/Contents/MacOS/wechat-relay",
+        installed_path: localBin,
         local_bin_in_path: true,
         path_hint: null,
+        shell_name: meta.shell_name,
+        rc_file_path: meta.rc_file_path,
+        install_strategy:
+          meta.shell_name === "powershell" ? "windows_user_path" : "shell_rc_updated",
+        manual_command: null,
+        reload_command: meta.reload_command,
+        error_message: null,
       };
-      return res as T;
+      return structuredClone(st.cliStatus) as T;
     }
     case "check_share_extension_status": {
       const res: ShareExtensionStatus = {

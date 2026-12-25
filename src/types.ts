@@ -111,13 +111,33 @@ export interface InboxImportError {
   error: string;
 }
 
+export type CliInstallState =
+  | "not_installed"
+  | "installed_not_in_path"
+  | "configured_pending_shell"
+  | "ready"
+  | "bundled_missing";
+
+export type CliInstallStrategy =
+  | "existing_path_dir"
+  | "shell_rc_updated"
+  | "windows_user_path"
+  | "local_bin_only";
+
 export interface CliInstallStatus {
   in_path: boolean;
+  state: CliInstallState;
   resolved_path: string | null;
   bundled_path: string | null;
   installed_path: string | null;
   local_bin_in_path: boolean;
   path_hint: string | null;
+  shell_name: string | null;
+  rc_file_path: string | null;
+  install_strategy: CliInstallStrategy | null;
+  manual_command: string | null;
+  reload_command: string | null;
+  error_message: string | null;
 }
 
 export interface ShareExtensionStatus {

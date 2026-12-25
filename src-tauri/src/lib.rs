@@ -936,13 +936,18 @@ fn uninstall_skill(force: Option<bool>) -> Result<SkillUninstallReport, String> 
 }
 
 #[tauri::command]
-fn check_cli_status() -> Result<CliInstallStatus, String> {
-    Ok(core_check_cli_status())
+async fn check_cli_status() -> Result<CliInstallStatus, String> {
+    tauri::async_runtime::spawn_blocking(core_check_cli_status)
+        .await
+        .map_err(map_err)
 }
 
 #[tauri::command]
-fn install_cli_to_path() -> Result<CliInstallStatus, String> {
-    core_install_cli_to_path().map_err(map_err)
+async fn install_cli_to_path() -> Result<CliInstallStatus, String> {
+    tauri::async_runtime::spawn_blocking(core_install_cli_to_path)
+        .await
+        .map_err(map_err)?
+        .map_err(map_err)
 }
 
 #[tauri::command]

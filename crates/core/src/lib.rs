@@ -15,9 +15,10 @@ pub use models::{
     OutputFormat, RedactionEntry, RelayFeedbackEffect, RestoreResult, ThemeMode,
 };
 pub use skill::{
-    check_cli_status, check_skill_status, install_agent_skills, install_agent_skills_with_options,
-    install_cli_to_path, uninstall_agent_skills, CliInstallStatus, SkillFileStatus,
-    SkillInstallReport, SkillStatusReport, SkillUninstallReport,
+    check_cli_status, check_cli_status_with_env, check_skill_status, install_agent_skills,
+    install_agent_skills_with_options, install_cli_to_path, install_cli_to_path_with_env,
+    uninstall_agent_skills, CliEnvContext, CliInstallState, CliInstallStatus, CliInstallStrategy,
+    SkillFileStatus, SkillInstallReport, SkillStatusReport, SkillUninstallReport,
 };
 pub use store::RelayStore;
 pub use updater::{check_for_updates, UpdateCheckResult};

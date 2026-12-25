@@ -66,6 +66,14 @@ import {
 } from "./utils/platform";
 import pkgJson from "../package.json";
 
+function collapseHomePath(path: string | null | undefined): string {
+  if (!path) return "";
+  return path
+    .replace(/^\/Users\/[^/]+(?=\/|$)/, "~")
+    .replace(/^\/home\/[^/]+(?=\/|$)/, "~")
+    .replace(/^[A-Za-z]:\\Users\\[^\\]+(?=\\|$)/, "~");
+}
+
 interface ContextMenuState {
   batch: BatchSummary;
   index: number;
@@ -264,6 +272,11 @@ export default function App() {
   const [enablingShareExt, setEnablingShareExt] = useState(false);
   const [shareExtBannerDismissed, setShareExtBannerDismissed] = useState(false);
   const [installingCli, setInstallingCli] = useState(false);
+  const [cliError, setCliError] = useState<string | null>(null);
+  const [copiedCliKey, setCopiedCliKey] = useState<string | null>(null);
+  const [cliCardHighlighted, setCliCardHighlighted] = useState(false);
+  const cliCardRef = useRef<HTMLDivElement | null>(null);
+  const copiedCliTimerRef = useRef<number | null>(null);
   const [newTermInput, setNewTermInput] = useState("");
   const [quickTermInput, setQuickTermInput] = useState("");
 
@@ -1264,20 +1277,48 @@ export default function App() {
     }
   };
 
+  const focusCliSettingsCard = useCallback(() => {
+    setSettingsOpen(true);
+    setCliCardHighlighted(true);
+    window.setTimeout(() => {
+      cliCardRef.current?.scrollIntoView({ behavior: "smooth", block: "center" });
+    }, 60);
+    window.setTimeout(() => {
+      setCliCardHighlighted(false);
+    }, 1800);
+  }, []);
+
+  const copyCliSnippet = useCallback(
+    async (text: string, key: string, toastMessage: string) => {
+      try {
+        await invokeCmd("copy_text", { text });
+      } catch {
+        navigator.clipboard?.writeText(text).catch(() => {});
+      }
+      setCopiedCliKey(key);
+      if (copiedCliTimerRef.current !== null) {
+        window.clearTimeout(copiedCliTimerRef.current);
+      }
+      copiedCliTimerRef.current = window.setTimeout(() => {
+        setCopiedCliKey((cur) => (cur === key ? null : cur));
+      }, 1800);
+      pushToast(toastMessage);
+    },
+    [pushToast]
+  );
+
   const handleCopyCliCommand = async () => {
     if (cliStatus && !cliStatus.in_path) {
       void refreshCliAndSkillStatus();
-      setSettingsOpen(true);
-      pushToast("CLI 尚未加入 PATH，已在设置中为你定位安装入口", "warn");
+      focusCliSettingsCard();
+      pushToast("CLI 尚未加入 PATH，已在设置中为你定位配置入口", "warn");
       return;
     }
-    try {
-      await invokeCmd("copy_text", { text: "wechat-relay latest" });
-      pushToast("已复制 CLI 命令：wechat-relay latest");
-    } catch {
-      navigator.clipboard?.writeText("wechat-relay latest").catch(() => {});
-      pushToast("已复制 CLI 命令：wechat-relay latest");
-    }
+    await copyCliSnippet(
+      "wechat-relay latest",
+      "latest",
+      "已复制 CLI 命令：wechat-relay latest"
+    );
   };
 
   const handleInstallSkill = async (force = false) => {
@@ -1354,20 +1395,41 @@ export default function App() {
   const handleInstallCli = async () => {
     if (installingCli) return;
     setInstallingCli(true);
+    setCliError(null);
     try {
       const status = await invokeCmd<CliInstallStatus>("install_cli_to_path");
       setCliStatus(status);
-      pushToast(
-        status.in_path
-          ? `wechat-relay CLI 已就绪（${status.resolved_path}）`
-          : `已安装到 ${status.installed_path ?? "~/.local/bin/wechat-relay"}，请按提示加入 PATH`,
-        status.in_path ? "ok" : "warn"
-      );
+      if (status.state === "configured_pending_shell") {
+        const rcHint = status.rc_file_path
+          ? `已写入 ${collapseHomePath(status.rc_file_path)}`
+          : "已写入用户 PATH";
+        pushToast(`CLI 已就绪，${rcHint}（新开终端生效）`, "ok");
+      } else if (status.in_path) {
+        pushToast(
+          `wechat-relay CLI 已就绪（${collapseHomePath(status.resolved_path)}）`,
+          "ok"
+        );
+      } else if (status.error_message) {
+        pushToast("CLI 已安装，自动写入 PATH 受限，请按卡片指引手动配置", "warn");
+      } else {
+        pushToast(
+          `已安装至 ${collapseHomePath(status.installed_path ?? "~/.local/bin/wechat-relay")}，请按指引加入 PATH`,
+          "warn"
+        );
+      }
     } catch (e) {
-      pushToast(`安装 CLI 失败：${String(e)}`, "err");
+      const msg = e instanceof Error ? e.message : String(e);
+      setCliError(msg);
+      pushToast(`安装 CLI 失败：${msg}`, "err");
     } finally {
       setInstallingCli(false);
     }
+  };
+
+  const handleRecheckCli = async () => {
+    setCliError(null);
+    await refreshCliAndSkillStatus();
+    pushToast("已重新检测 CLI PATH 状态");
   };
 
   const handleCheckUpdate = async () => {
@@ -2942,13 +3004,23 @@ export default function App() {
             className="cli-pill"
             onClick={() => void handleCopyCliCommand()}
             title={
-              cliStatus?.in_path === false
-                ? "CLI 尚未加入 PATH，点击打开设置一键安装"
-                : "点击复制 wechat-relay latest 命令"
+              cliStatus === null
+                ? "正在检测 CLI PATH 状态…"
+                : cliStatus.in_path
+                  ? cliStatus.state === "configured_pending_shell"
+                    ? "CLI 已配置（新开终端生效），点击复制 wechat-relay latest 命令"
+                    : "点击复制 wechat-relay latest 命令"
+                  : "CLI 尚未加入 PATH，点击打开设置一键配置"
             }
           >
             <span
-              className={`cli-dot ${cliStatus?.in_path === false ? "is-warn" : ""}`}
+              className={`cli-dot ${
+                cliStatus === null
+                  ? "is-loading"
+                  : cliStatus.in_path
+                    ? ""
+                    : "is-warn"
+              }`}
             />
             <code>wechat-relay latest</code>
           </button>
@@ -2968,7 +3040,11 @@ export default function App() {
 
       {/* Floating Toast Stack (#3) */}
       {toasts.length > 0 && (
-        <div className="toast-stack" role="status" aria-live="polite">
+        <div
+          className={`toast-stack ${settingsOpen ? "with-drawer" : ""}`}
+          role="status"
+          aria-live="polite"
+        >
           {toasts.map((t) => (
             <div key={t.id} className={`toast-item ${t.kind}`}>
               <span style={{ flex: 1 }}>{t.message}</span>
@@ -3580,7 +3656,7 @@ export default function App() {
                   {skillStatus &&
                     skillStatus.files.map((f) => (
                       <div key={f.path} className="skill-file-row">
-                        <span className="skill-file-path" title={f.path}>
+                        <span className="skill-file-path notranslate" translate="no" title={f.path}>
                           {f.path.replace(/^\/Users\/[^/]+/, "~")}
                         </span>
                         <span
@@ -3620,53 +3696,351 @@ export default function App() {
                   </div>
                 </div>
 
-                <div className="cli-status-box">
+                <div
+                  ref={cliCardRef}
+                  className={`cli-status-box ${cliCardHighlighted ? "is-highlighted" : ""}`}
+                >
                   <div className="settings-row">
                     <span style={{ display: "inline-flex", alignItems: "center", gap: 6 }}>
                       <Terminal size={13} />
                       <span>CLI PATH 状态</span>
                     </span>
-                    <span
-                      className={`badge ${
-                        cliStatus?.in_path ? "badge-green" : "badge-amber"
-                      }`}
-                    >
-                      {cliStatus?.in_path ? "已就绪" : "未在 PATH"}
+                    <span className="cli-badge-group">
+                      {cliError ? (
+                        <span className="badge badge-danger">安装失败</span>
+                      ) : installingCli ? (
+                        <span className="badge">配置中…</span>
+                      ) : cliStatus === null ? (
+                        <span className="badge">检测中…</span>
+                      ) : cliStatus.state === "configured_pending_shell" ? (
+                        <>
+                          <span className="badge badge-green">已就绪</span>
+                          <span className="badge badge-subtle">新开终端生效</span>
+                        </>
+                      ) : cliStatus.state === "ready" || cliStatus.in_path ? (
+                        <span className="badge badge-green">已就绪</span>
+                      ) : cliStatus.state === "bundled_missing" ? (
+                        <span className="badge badge-amber">缺少 CLI</span>
+                      ) : cliStatus.state === "installed_not_in_path" ? (
+                        <span className="badge badge-amber">未在 PATH</span>
+                      ) : (
+                        <span className="badge badge-amber">未安装</span>
+                      )}
                     </span>
                   </div>
 
-                  {cliStatus?.resolved_path && (
+                  {/* Hard error state */}
+                  {cliError && (
+                    <div className="cli-inline-notice is-error" role="alert">
+                      <AlertTriangle size={13} style={{ flexShrink: 0, marginTop: 1 }} />
+                      <span>{cliError}</span>
+                    </div>
+                  )}
+
+                  {/* Bundled missing */}
+                  {!cliError && cliStatus?.state === "bundled_missing" && (
+                    <div className="cli-inline-notice is-error">
+                      <AlertTriangle size={13} style={{ flexShrink: 0, marginTop: 1 }} />
+                      <span>
+                        未找到内置 <code>wechat-relay</code> 可执行文件，请先将 WeChatRelay.app
+                        拖入「应用程序」目录后重试。
+                      </span>
+                    </div>
+                  )}
+
+                  {/* Not installed */}
+                  {!cliError && cliStatus?.state === "not_installed" && (
                     <div className="settings-desc">
-                      当前路径：<code>{cliStatus.resolved_path}</code>
+                      安装后，终端与 AI Agent 可直接调用 <code>wechat-relay</code>{" "}
+                      读取最新聊天上下文。
                     </div>
                   )}
-                  {!cliStatus?.in_path && cliStatus?.installed_path && (
-                    <div className="settings-desc">
-                      已安装至：<code>{cliStatus.installed_path}</code>
-                    </div>
-                  )}
-                  {cliStatus?.path_hint && (
-                    <div>
-                      <div className="settings-desc" style={{ marginBottom: 4 }}>
-                        在终端执行以下命令即可让 <code>wechat-relay</code> 全局生效：
-                      </div>
-                      <code className="cli-hint-code">{cliStatus.path_hint}</code>
-                    </div>
-                  )}
-                  <div>
-                    <button
-                      type="button"
-                      className="btn btn-sm"
-                      disabled={installingCli}
-                      onClick={() => void handleInstallCli()}
-                    >
-                      <Terminal size={12} />
-                      {installingCli
-                        ? "安装中…"
-                        : cliStatus?.in_path
-                          ? "重新安装 CLI"
-                          : "一键安装 CLI"}
-                    </button>
+
+                  {/* Ready */}
+                  {!cliError &&
+                    cliStatus &&
+                    cliStatus.state === "ready" && (
+                      <>
+                        {cliStatus.resolved_path && (
+                          <div className="settings-desc cli-path-line">
+                            <span>当前路径：</span>
+                            <code
+                              className="cli-path-code notranslate"
+                              translate="no"
+                              title={cliStatus.resolved_path}
+                            >
+                              {collapseHomePath(cliStatus.resolved_path)}
+                            </code>
+                          </div>
+                        )}
+                        <div className="settings-desc">
+                          终端与 AI Agent 已可直接调用 <code>wechat-relay</code>。
+                        </div>
+                      </>
+                    )}
+
+                  {/* Configured pending new shell */}
+                  {!cliError &&
+                    cliStatus &&
+                    cliStatus.state === "configured_pending_shell" && (
+                      <>
+                        {cliStatus.resolved_path && (
+                          <div className="settings-desc cli-path-line">
+                            <span>当前路径：</span>
+                            <code
+                              className="cli-path-code notranslate"
+                              translate="no"
+                              title={cliStatus.resolved_path}
+                            >
+                              {collapseHomePath(cliStatus.resolved_path)}
+                            </code>
+                          </div>
+                        )}
+                        <div className="cli-inline-notice is-ok">
+                          <div className="cli-inline-notice-body">
+                            <div>
+                              {cliStatus.rc_file_path ? (
+                                <>
+                                  已自动写入{" "}
+                                  <code title={cliStatus.rc_file_path}>
+                                    {collapseHomePath(cliStatus.rc_file_path)}
+                                  </code>
+                                  ，新打开的终端可直接运行 <code>wechat-relay</code>。
+                                  {cliStatus.reload_command
+                                    ? "若要在当前已打开的终端立即生效，可执行："
+                                    : ""}
+                                </>
+                              ) : (
+                                <>
+                                  已自动写入用户级 PATH，重新打开终端即可直接运行{" "}
+                                  <code>wechat-relay</code>。
+                                </>
+                              )}
+                            </div>
+                            {cliStatus.reload_command && (
+                              <div className="cli-cmd-row">
+                                <code className="cli-hint-code notranslate" translate="no">
+                                  {cliStatus.reload_command}
+                                </code>
+                                <button
+                                  type="button"
+                                  className={`btn btn-sm cli-copy-btn ${
+                                    copiedCliKey === "reload" ? "is-copied" : ""
+                                  }`}
+                                  onClick={() =>
+                                    void copyCliSnippet(
+                                      cliStatus.reload_command!,
+                                      "reload",
+                                      `已复制：${cliStatus.reload_command}`
+                                    )
+                                  }
+                                >
+                                  {copiedCliKey === "reload" ? (
+                                    <>
+                                      <Check size={12} />
+                                      已复制
+                                    </>
+                                  ) : (
+                                    <>
+                                      <Copy size={12} />
+                                      复制
+                                    </>
+                                  )}
+                                </button>
+                              </div>
+                            )}
+                          </div>
+                        </div>
+                      </>
+                    )}
+
+                  {/* Installed but not in PATH (including readonly rc degradation) */}
+                  {!cliError &&
+                    cliStatus &&
+                    cliStatus.state === "installed_not_in_path" && (
+                      <>
+                        {cliStatus.installed_path && (
+                          <div className="settings-desc cli-path-line">
+                            <span>已安装至：</span>
+                            <code
+                              className="cli-path-code notranslate"
+                              translate="no"
+                              title={cliStatus.installed_path}
+                            >
+                              {collapseHomePath(cliStatus.installed_path)}
+                            </code>
+                          </div>
+                        )}
+                        {cliStatus.error_message && (
+                          <div className="cli-inline-notice is-error" role="alert">
+                            <AlertTriangle
+                              size={13}
+                              style={{ flexShrink: 0, marginTop: 1 }}
+                            />
+                            <span>{cliStatus.error_message}</span>
+                          </div>
+                        )}
+                        {(cliStatus.manual_command || cliStatus.path_hint) && (
+                          <div>
+                            <div className="settings-desc" style={{ marginBottom: 4 }}>
+                              {cliStatus.error_message
+                                ? `手动配置命令${cliStatus.shell_name ? `（${cliStatus.shell_name}）` : ""}：`
+                                : `也可手动在终端执行${cliStatus.shell_name ? `（${cliStatus.shell_name}）` : ""}：`}
+                            </div>
+                            <div className="cli-cmd-row">
+                              <code className="cli-hint-code notranslate" translate="no">
+                                {cliStatus.manual_command ?? cliStatus.path_hint}
+                              </code>
+                              <button
+                                type="button"
+                                className={`btn btn-sm cli-copy-btn ${
+                                  copiedCliKey === "manual" ? "is-copied" : ""
+                                }`}
+                                onClick={() => {
+                                  const cmd =
+                                    cliStatus.manual_command ?? cliStatus.path_hint ?? "";
+                                  if (cmd) {
+                                    void copyCliSnippet(
+                                      cmd,
+                                      "manual",
+                                      "已复制 PATH 配置命令"
+                                    );
+                                  }
+                                }}
+                              >
+                                {copiedCliKey === "manual" ? (
+                                  <>
+                                    <Check size={12} />
+                                    已复制
+                                  </>
+                                ) : (
+                                  <>
+                                    <Copy size={12} />
+                                    复制
+                                  </>
+                                )}
+                              </button>
+                            </div>
+                          </div>
+                        )}
+                      </>
+                    )}
+
+                  {/* Action Buttons */}
+                  <div className="cli-actions-row">
+                    {cliError || cliStatus?.state === "bundled_missing" ? (
+                      <>
+                        <button
+                          type="button"
+                          className="btn btn-primary btn-sm"
+                          disabled={installingCli}
+                          onClick={() => void handleInstallCli()}
+                        >
+                          <Terminal size={12} />
+                          {installingCli ? "重试中…" : "重试"}
+                        </button>
+                        <button
+                          type="button"
+                          className="btn btn-sm"
+                          disabled={installingCli}
+                          onClick={() => void handleRecheckCli()}
+                        >
+                          <RefreshCw size={12} />
+                          重新检测
+                        </button>
+                      </>
+                    ) : cliStatus?.state === "installed_not_in_path" ? (
+                      <>
+                        <button
+                          type="button"
+                          className="btn btn-primary btn-sm"
+                          disabled={installingCli}
+                          onClick={() => void handleInstallCli()}
+                        >
+                          <Terminal size={12} />
+                          {installingCli
+                            ? "配置 PATH 中…"
+                            : cliStatus.error_message
+                              ? "重试自动配置"
+                              : "一键加入 PATH"}
+                        </button>
+                        <button
+                          type="button"
+                          className="btn btn-sm"
+                          disabled={installingCli}
+                          onClick={() => void handleInstallCli()}
+                        >
+                          <RefreshCw size={12} />
+                          重新安装
+                        </button>
+                      </>
+                    ) : cliStatus?.state === "configured_pending_shell" ? (
+                      <>
+                        <button
+                          type="button"
+                          className="btn btn-sm"
+                          disabled={installingCli}
+                          onClick={() => void handleRecheckCli()}
+                        >
+                          <RefreshCw size={12} />
+                          重新检测
+                        </button>
+                        <button
+                          type="button"
+                          className="btn btn-sm"
+                          disabled={installingCli}
+                          onClick={() => void handleInstallCli()}
+                        >
+                          <Terminal size={12} />
+                          {installingCli ? "安装中…" : "重新安装"}
+                        </button>
+                      </>
+                    ) : cliStatus?.state === "ready" || cliStatus?.in_path ? (
+                      <>
+                        <button
+                          type="button"
+                          className="btn btn-sm"
+                          onClick={() =>
+                            void copyCliSnippet(
+                              "wechat-relay latest",
+                              "latest",
+                              "已复制 CLI 命令：wechat-relay latest"
+                            )
+                          }
+                        >
+                          {copiedCliKey === "latest" ? (
+                            <>
+                              <Check size={12} />
+                              已复制
+                            </>
+                          ) : (
+                            <>
+                              <Copy size={12} />
+                              复制常用命令
+                            </>
+                          )}
+                        </button>
+                        <button
+                          type="button"
+                          className="btn btn-sm"
+                          disabled={installingCli}
+                          onClick={() => void handleInstallCli()}
+                        >
+                          <Terminal size={12} />
+                          {installingCli ? "安装中…" : "重新安装"}
+                        </button>
+                      </>
+                    ) : (
+                      <button
+                        type="button"
+                        className="btn btn-primary btn-sm"
+                        disabled={installingCli || cliStatus === null}
+                        onClick={() => void handleInstallCli()}
+                      >
+                        <Terminal size={12} />
+                        {installingCli ? "安装并配置中…" : "一键安装 CLI"}
+                      </button>
+                    )}
                   </div>
                 </div>
               </div>
