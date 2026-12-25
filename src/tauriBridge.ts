@@ -740,12 +740,12 @@ async function mockInvoke<T>(cmd: string, args: Record<string, unknown> = {}): P
       return undefined as T;
     case "check_skill_status": {
       const res: SkillStatusReport = {
-        current_version: "0.3.0",
+        current_version: "0.3.1",
         files: [
           {
             path: "/Users/wuming/.agents/skills/wechat-relay/SKILL.md",
             installed: true,
-            version: "0.3.0",
+            version: "0.3.1",
             user_modified: false,
           },
         ],
