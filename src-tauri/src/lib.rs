@@ -1,3 +1,4 @@
+mod share_extension;
 mod updater;
 
 use serde::Serialize;
@@ -945,6 +946,21 @@ fn install_cli_to_path() -> Result<CliInstallStatus, String> {
 }
 
 #[tauri::command]
+fn check_share_extension_status() -> share_extension::ShareExtensionStatus {
+    share_extension::check_status()
+}
+
+#[tauri::command]
+fn enable_share_extension() -> Result<share_extension::ShareExtensionStatus, String> {
+    share_extension::enable_extension()
+}
+
+#[tauri::command]
+fn open_share_extension_settings() -> Result<(), String> {
+    share_extension::open_system_settings()
+}
+
+#[tauri::command]
 fn check_update() -> Result<UpdateCheckResult, String> {
     check_for_updates().map_err(map_err)
 }
@@ -1100,6 +1116,45 @@ fn collect_launch_file_args() -> Vec<PathBuf> {
         .collect()
 }
 
+fn import_external_files_async(app_handle: AppHandle, files: Vec<PathBuf>, delay_ms: u64) {
+    if files.is_empty() {
+        return;
+    }
+    std::thread::spawn(move || {
+        if delay_ms > 0 {
+            std::thread::sleep(Duration::from_millis(delay_ms));
+        }
+        if let Ok(store) = RelayStore::open_default() {
+            match store.import_paths(&files, None, None, true) {
+                Ok(outcome) => {
+                    let settings = store.load_settings();
+                    if settings.popup_on_import {
+                        show_main_window(&app_handle);
+                    }
+                    refresh_tray_menu(&app_handle);
+                    trigger_relay_effect_for_outcome(&app_handle, &settings, &outcome);
+                    maybe_trigger_auto_ocr(&app_handle, &outcome);
+                    let _ = app_handle.emit("inbox-imported", outcome);
+                }
+                Err(err) => {
+                    let first = files.first();
+                    let _ = app_handle.emit(
+                        "inbox-import-error",
+                        wechat_relay_core::InboxImportError {
+                            file_name: first
+                                .and_then(|p| p.file_name())
+                                .map(|n| n.to_string_lossy().to_string())
+                                .unwrap_or_else(|| "启动参数文件".to_string()),
+                            failed_path: first.cloned().unwrap_or_default(),
+                            error: err.to_string(),
+                        },
+                    );
+                }
+            }
+        }
+    });
+}
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     let launch_files = collect_launch_file_args();
@@ -1194,38 +1249,20 @@ pub fn run() {
             #[cfg(target_os = "windows")]
             ensure_windows_sendto_shortcut();
 
+            // Automatically register & enable macOS Share Extension (pluginkit -e use) so WeChat's
+            // "合并转发 → 其他应用 → 选择电脑中的应用" lists WeChatRelay out of the box.
+            #[cfg(target_os = "macos")]
+            {
+                let ext_handle = app.handle().clone();
+                std::thread::spawn(move || {
+                    let status = share_extension::ensure_enabled_on_startup();
+                    let _ = ext_handle.emit("share-extension-status", status);
+                });
+            }
+
             // Import any files passed via command line (Windows SendTo / drag onto exe / file association)
             if !launch_files.is_empty() {
-                let files = launch_files.clone();
-                let launch_handle = app.handle().clone();
-                std::thread::spawn(move || {
-                    std::thread::sleep(Duration::from_millis(350));
-                    if let Ok(store) = RelayStore::open_default() {
-                        match store.import_paths(&files, None, None, true) {
-                            Ok(outcome) => {
-                                let settings = store.load_settings();
-                                refresh_tray_menu(&launch_handle);
-                                trigger_relay_effect_for_outcome(&launch_handle, &settings, &outcome);
-                                maybe_trigger_auto_ocr(&launch_handle, &outcome);
-                                let _ = launch_handle.emit("inbox-imported", outcome);
-                            }
-                            Err(err) => {
-                                let first = files.first();
-                                let _ = launch_handle.emit(
-                                    "inbox-import-error",
-                                    wechat_relay_core::InboxImportError {
-                                        file_name: first
-                                            .and_then(|p| p.file_name())
-                                            .map(|n| n.to_string_lossy().to_string())
-                                            .unwrap_or_else(|| "启动参数文件".to_string()),
-                                        failed_path: first.cloned().unwrap_or_default(),
-                                        error: err.to_string(),
-                                    },
-                                );
-                            }
-                        }
-                    }
-                });
+                import_external_files_async(app.handle().clone(), launch_files.clone(), 350);
             }
 
             // Silent background update check & auto-download shortly after launch
@@ -1313,6 +1350,9 @@ pub fn run() {
             uninstall_skill,
             check_cli_status,
             install_cli_to_path,
+            check_share_extension_status,
+            enable_share_extension,
+            open_share_extension_settings,
             check_update,
             open_external_url,
             consume_inbox,
@@ -1321,6 +1361,19 @@ pub fn run() {
             open_workbench_from_overlay,
             preview_relay_effect,
         ])
-        .run(tauri::generate_context!())
-        .expect("error while running WeChatRelay");
+        .build(tauri::generate_context!())
+        .expect("error while building WeChatRelay")
+        .run(|_app_handle, _event| {
+            #[cfg(target_os = "macos")]
+            if let tauri::RunEvent::Opened { urls } = _event {
+                let files: Vec<PathBuf> = urls
+                    .into_iter()
+                    .filter_map(|u| u.to_file_path().ok())
+                    .filter(|p| p.is_file())
+                    .collect();
+                if !files.is_empty() {
+                    import_external_files_async(_app_handle.clone(), files, 0);
+                }
+            }
+        });
 }
