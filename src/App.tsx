@@ -47,6 +47,7 @@ import type {
   RedactionEntry,
   RelayFeedbackEffect,
   RestoreResult,
+  ShareExtensionStatus,
   SkillInstallReport,
   SkillStatusReport,
   SkillUninstallReport,
@@ -259,6 +260,9 @@ export default function App() {
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [cliStatus, setCliStatus] = useState<CliInstallStatus | null>(null);
   const [skillStatus, setSkillStatus] = useState<SkillStatusReport | null>(null);
+  const [shareExtStatus, setShareExtStatus] = useState<ShareExtensionStatus | null>(null);
+  const [enablingShareExt, setEnablingShareExt] = useState(false);
+  const [shareExtBannerDismissed, setShareExtBannerDismissed] = useState(false);
   const [installingCli, setInstallingCli] = useState(false);
   const [newTermInput, setNewTermInput] = useState("");
   const [quickTermInput, setQuickTermInput] = useState("");
@@ -384,12 +388,18 @@ export default function App() {
 
   const refreshCliAndSkillStatus = useCallback(async () => {
     try {
-      const [cli, skill] = await Promise.all([
+      const [cli, skill, shareExt] = await Promise.all([
         invokeCmd<CliInstallStatus>("check_cli_status"),
         invokeCmd<SkillStatusReport>("check_skill_status"),
+        isMacPlatform
+          ? invokeCmd<ShareExtensionStatus>("check_share_extension_status").catch(() => null)
+          : Promise.resolve(null),
       ]);
       setCliStatus(cli);
       setSkillStatus(skill);
+      if (shareExt) {
+        setShareExtStatus(shareExt);
+      }
     } catch {
       // ignore
     }
@@ -602,6 +612,13 @@ export default function App() {
       setSettings(event.payload);
     });
 
+    const unlistenShareExt = listenEvent<ShareExtensionStatus>(
+      "share-extension-status",
+      (event) => {
+        setShareExtStatus(event.payload);
+      }
+    );
+
     const unlistenClipRestored = listenEvent<ClipboardRestoreResult>(
       "clipboard-restored",
       (event) => {
@@ -650,6 +667,7 @@ export default function App() {
       void unlistenOcrFinished.then((fn) => fn());
       void unlistenOcrError.then((fn) => fn());
       void unlistenSettings.then((fn) => fn());
+      void unlistenShareExt.then((fn) => fn());
       void unlistenClipRestored.then((fn) => fn());
       void unlistenDragDrop.then((fn) => fn());
     };
@@ -1300,6 +1318,36 @@ export default function App() {
       );
     } catch (e) {
       pushToast(`移除 Skill 失败：${String(e)}`, "err");
+    }
+  };
+
+  const handleEnableShareExtension = async () => {
+    if (enablingShareExt) return;
+    setEnablingShareExt(true);
+    try {
+      const status = await invokeCmd<ShareExtensionStatus>("enable_share_extension");
+      setShareExtStatus(status);
+      if (status.enabled) {
+        setShareExtBannerDismissed(true);
+        pushToast("macOS 共享扩展已启用，现在可在微信「其他应用 → 选择电脑中的应用」选择 WeChatRelay", "ok");
+      } else {
+        pushToast(
+          status.detail ?? "未能自动启用共享扩展，请在系统设置「登录项与扩展 → 共享」中手动勾选 WeChatRelay",
+          "warn"
+        );
+      }
+    } catch (e) {
+      pushToast(`启用共享扩展失败：${String(e)}`, "err");
+    } finally {
+      setEnablingShareExt(false);
+    }
+  };
+
+  const handleOpenShareExtensionSettings = async () => {
+    try {
+      await invokeCmd("open_share_extension_settings");
+    } catch (e) {
+      pushToast(`打开系统设置失败：${String(e)}`, "err");
     }
   };
 
@@ -1986,6 +2034,51 @@ export default function App() {
               </button>
             </div>
           </div>
+
+          {/* macOS Share Extension Disabled Warning Banner */}
+          {isMacPlatform &&
+            shareExtStatus &&
+            shareExtStatus.supported &&
+            shareExtStatus.appex_bundled &&
+            !shareExtStatus.enabled &&
+            !shareExtBannerDismissed && (
+              <div className="update-banner is-error">
+                <div className="update-banner-row">
+                  <div style={{ display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
+                    <AlertTriangle size={15} />
+                    <strong>微信转发共享扩展未启用</strong>
+                    <span style={{ color: "var(--text-secondary)" }}>
+                      启用后即可在微信「合并转发 → 其他应用 → 选择电脑中的应用」看到 WeChatRelay
+                    </span>
+                  </div>
+                  <div style={{ display: "flex", alignItems: "center", gap: 6 }}>
+                    <button
+                      type="button"
+                      className="btn btn-primary btn-sm"
+                      disabled={enablingShareExt}
+                      onClick={() => void handleEnableShareExtension()}
+                    >
+                      {enablingShareExt ? "启用中…" : "一键启用"}
+                    </button>
+                    <button
+                      type="button"
+                      className="btn btn-sm"
+                      onClick={() => void handleOpenShareExtensionSettings()}
+                    >
+                      系统设置
+                    </button>
+                    <button
+                      type="button"
+                      className="btn btn-icon btn-sm"
+                      onClick={() => setShareExtBannerDismissed(true)}
+                      title="稍后提醒"
+                    >
+                      <X size={13} />
+                    </button>
+                  </div>
+                </div>
+              </div>
+            )}
 
           {/* Update Banner */}
           {showUpdateBanner && (
@@ -2804,8 +2897,35 @@ export default function App() {
               </div>
               {isMacPlatform && (
                 <div className="empty-tip">
-                  <strong>微信里找不到 WeChatRelay？</strong> 在 macOS「系统设置 → 通用 →
-                  登录项与扩展 → 共享」中勾选开启 <code>WeChatRelay</code> 即可显示；也随时可以直接将导出文件拖入此窗口。
+                  {shareExtStatus?.enabled ? (
+                    <>
+                      <strong>macOS 共享扩展已启用：</strong>在微信多选消息后点击「合并转发 →
+                      其他应用 → 选择电脑中的应用」，直接选择 <code>WeChatRelay</code>；也随时可以将导出文件拖入此窗口。
+                    </>
+                  ) : (
+                    <div style={{ display: "flex", flexDirection: "column", gap: 8, alignItems: "center" }}>
+                      <div>
+                        <strong>微信里找不到 WeChatRelay？</strong> macOS 新装应用默认不勾选共享扩展，点击下方一键启用，或在「系统设置 → 通用 → 登录项与扩展 → 共享」中勾选 <code>WeChatRelay</code>。
+                      </div>
+                      <div style={{ display: "flex", gap: 8, flexWrap: "wrap", justifyContent: "center" }}>
+                        <button
+                          type="button"
+                          className="btn btn-primary btn-sm"
+                          disabled={enablingShareExt}
+                          onClick={() => void handleEnableShareExtension()}
+                        >
+                          {enablingShareExt ? "启用中…" : "一键启用共享扩展"}
+                        </button>
+                        <button
+                          type="button"
+                          className="btn btn-sm"
+                          onClick={() => void handleOpenShareExtensionSettings()}
+                        >
+                          打开系统设置
+                        </button>
+                      </div>
+                    </div>
+                  )}
                 </div>
               )}
             </div>
@@ -3383,6 +3503,59 @@ export default function App() {
               {/* Group 3: AI Integration (CLI & Skill) */}
               <div className="settings-group">
                 <div className="settings-group-title">AI 集成（CLI &amp; Skill）</div>
+
+                {isMacPlatform && shareExtStatus?.supported && (
+                  <div className="cli-status-box">
+                    <div className="settings-row">
+                      <span style={{ display: "inline-flex", alignItems: "center", gap: 6 }}>
+                        <Upload size={13} />
+                        <span>微信转发共享扩展（macOS）</span>
+                      </span>
+                      <span
+                        className={`badge ${
+                          shareExtStatus.enabled ? "badge-green" : "badge-amber"
+                        }`}
+                      >
+                        {shareExtStatus.enabled
+                          ? "已启用"
+                          : shareExtStatus.state === "not_registered"
+                            ? "未注册"
+                            : shareExtStatus.state === "not_bundled"
+                              ? "开发模式"
+                              : "未启用"}
+                      </span>
+                    </div>
+                    {shareExtStatus.detail && (
+                      <div className="settings-desc">{shareExtStatus.detail}</div>
+                    )}
+                    {shareExtStatus.plugin_path && (
+                      <div className="settings-desc">
+                        扩展路径：<code>{shareExtStatus.plugin_path}</code>
+                      </div>
+                    )}
+                    <div style={{ display: "flex", gap: 6, flexWrap: "wrap" }}>
+                      <button
+                        type="button"
+                        className="btn btn-sm"
+                        disabled={enablingShareExt}
+                        onClick={() => void handleEnableShareExtension()}
+                      >
+                        {enablingShareExt
+                          ? "启用中…"
+                          : shareExtStatus.enabled
+                            ? "重新启用检测"
+                            : "一键启用共享扩展"}
+                      </button>
+                      <button
+                        type="button"
+                        className="btn btn-sm"
+                        onClick={() => void handleOpenShareExtensionSettings()}
+                      >
+                        打开系统设置
+                      </button>
+                    </div>
+                  </div>
+                )}
 
                 <label className="settings-row">
                   <div>

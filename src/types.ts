@@ -120,6 +120,16 @@ export interface CliInstallStatus {
   path_hint: string | null;
 }
 
+export interface ShareExtensionStatus {
+  supported: boolean;
+  appex_bundled: boolean;
+  registered: boolean;
+  enabled: boolean;
+  state: "enabled" | "disabled" | "not_registered" | "not_bundled" | "unsupported";
+  plugin_path: string | null;
+  detail: string | null;
+}
+
 export interface SkillFileStatus {
   path: string;
   installed: boolean;

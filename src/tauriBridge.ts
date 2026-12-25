@@ -13,6 +13,7 @@ import type {
   RelayEffectPayload,
   RelayFeedbackEffect,
   RestoreResult,
+  ShareExtensionStatus,
   SkillStatusReport,
   UpdateStatus,
 } from "./types";
@@ -507,6 +508,36 @@ async function mockInvoke<T>(cmd: string, args: Record<string, unknown> = {}): P
       };
       return res as T;
     }
+    case "check_share_extension_status": {
+      const res: ShareExtensionStatus = {
+        supported: true,
+        appex_bundled: true,
+        registered: true,
+        enabled: true,
+        state: "enabled",
+        plugin_path:
+          "/Applications/WeChatRelay.app/Contents/PlugIns/WeChatRelayShareExtension.appex",
+        detail:
+          "已在 macOS 共享菜单中启用，可在微信「合并转发 → 其他应用 → 选择电脑中的应用」直接选择 WeChatRelay。",
+      };
+      return res as T;
+    }
+    case "enable_share_extension": {
+      const res: ShareExtensionStatus = {
+        supported: true,
+        appex_bundled: true,
+        registered: true,
+        enabled: true,
+        state: "enabled",
+        plugin_path:
+          "/Applications/WeChatRelay.app/Contents/PlugIns/WeChatRelayShareExtension.appex",
+        detail:
+          "已在 macOS 共享菜单中启用，可在微信「合并转发 → 其他应用 → 选择电脑中的应用」直接选择 WeChatRelay。",
+      };
+      return res as T;
+    }
+    case "open_share_extension_settings":
+      return undefined as T;
     case "check_skill_status": {
       const res: SkillStatusReport = {
         current_version: "0.3.0",
