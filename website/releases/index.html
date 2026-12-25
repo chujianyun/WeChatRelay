@@ -93,7 +93,7 @@
           >
             悟鸣官网
           </a>
-          <a class="btn btn-primary btn-sm" href="../#downloads">下载 <span id="nav-version" data-release="version" translate="no">v0.3.0</span></a>
+          <a class="btn btn-primary btn-sm" href="../#downloads">下载 <span id="nav-version" data-release="version" translate="no">v0.3.1</span></a>
         </div>
       </div>
     </nav>
@@ -120,11 +120,40 @@
       </header>
 
       <div class="release-list">
-        <article class="release-entry is-latest" id="v0.3.0">
+        <article class="release-entry is-latest" id="v0.3.1">
+          <div class="release-top">
+            <div class="release-ver-wrap">
+              <h2 class="release-ver" translate="no">v0.3.1</h2>
+              <span class="release-tag-latest">最新版本</span>
+            </div>
+            <span class="release-date">2026-12-25</span>
+          </div>
+          <p class="release-summary">
+            彻底打通「一键安装 CLI」与 PATH 自动幂等配置闭环，消除 macOS Finder/Dock 启动误报「未在 PATH」问题；新增可选中继反馈动效与 macOS Share Extension 自动启用及「打开方式」导入支持。
+          </p>
+          <ul class="release-bullets">
+            <li><strong>真实终端 PATH 两级安全探测</strong>：修复 macOS 从 Finder / Dock 启动因 <code>launchd</code> 最小 <code>PATH</code> 导致的永久误报「未在 PATH」（同步修复 Windows 写入用户级 <code>PATH</code> 后的立即可见性），结合登录 Shell 探测（1s 超时保护）与 <code>~/.zshrc</code> / <code>~/.bash_profile</code> / <code>config.fish</code> 静态解析精准判断状态。</li>
+            <li><strong>零侵入优先 + 托管块幂等写入 Shell PATH</strong>：优先复用用户终端 PATH 中已存在且免 sudo 可写的目录（如 <code>/opt/homebrew/bin</code>、<code>/usr/local/bin</code>），零改动用户 dotfiles；无现成目录时自动安装到 <code>~/.local/bin/wechat-relay</code> 并按当前 Shell 幂等写入带起止标记的配置块，遇到只读配置时优雅降级并给出动态手动命令。</li>
+            <li><strong>6 态 CLI 设置卡片、一键复制与 Toast 抽屉避让</strong>：区分「未安装 / 未在 PATH / 已就绪（新开终端生效）/ 已就绪 / 缺少 CLI / 失败降级」6 种状态，路径自动 <code>~</code> 折叠，所有终端命令块新增「一键复制」按钮；设置抽屉打开时 Toast 自动左移避让，不再遮挡底部「存储与更新」区域，底部状态栏绿/橙圆点实时联动。</li>
+            <li><strong>可选中继反馈动效 &amp; macOS 分享扩展自动启用</strong>：新增量子传送门（默认）、顶部灵动岛胶囊、纸飞机 3 种中继反馈动效与音效试播；macOS 启动自动检测并启用 Share Extension，同时支持文件右键「打开方式」直接导入 WeChatRelay。</li>
+          </ul>
+          <div class="release-links">
+            <a class="btn btn-primary btn-sm" href="../#downloads">前往下载</a>
+            <a
+              class="btn btn-sm"
+              href="https://github.com/chujianyun/WeChatRelay/releases/tag/v0.3.1"
+              target="_blank"
+              rel="noopener noreferrer"
+            >
+              在 GitHub 查看 v0.3.1 →
+            </a>
+          </div>
+        </article>
+
+        <article class="release-entry" id="v0.3.0">
           <div class="release-top">
             <div class="release-ver-wrap">
               <h2 class="release-ver" translate="no">v0.3.0</h2>
-              <span class="release-tag-latest">最新版本</span>
             </div>
             <span class="release-date">2026-12-19</span>
           </div>

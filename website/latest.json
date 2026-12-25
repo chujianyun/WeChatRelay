@@ -1,23 +1,23 @@
 {
-  "version": "0.3.0",
-  "notes": "WeChatRelay v0.3.0：右侧默认「预览」视图并支持源码轻语法着色，新增点击占位符白盒浮卡、图片与 OCR 灯箱预览、大群筛选与 Shift 连选、侧边栏搜索多选合并、820px 窄窗自适应与浮动 Toast 反馈。",
-  "pub_date": "2026-12-19T05:30:49Z",
+  "version": "0.3.1",
+  "notes": "WeChatRelay v0.3.1：修复 macOS Finder/Dock 启动误报「未在 PATH」与一键安装 CLI 闭环（自动探测登录 Shell PATH、优先免改写入 /opt/homebrew/bin、托管块幂等写入 Shell 配置、6 态设置卡片 + 一键复制 + Toast 避让）；新增可选中继反馈动效（量子传送门 / 灵动岛 / 纸飞机）与 macOS Share Extension 自动启用及「打开方式」导入支持。",
+  "pub_date": "2026-12-25T06:36:30Z",
   "platforms": {
     "darwin-aarch64": {
-      "signature": "dW50cnVzdGVkIGNvbW1lbnQ6IHNpZ25hdHVyZSBmcm9tIHRhdXJpIHNlY3JldCBrZXkKUlVUSDBGTUhXREhodFNqSHRmNGFFOForczZXUTdkK1JiNGJwRUJ3YlRnUUlwSmpkSmVEWlpZb3Y1dkxGRW9BS0VvOTZPU3kvL3pDN0VNK3ZIR2hpaTJOeG1EeHJVQkc3bmdnPQp0cnVzdGVkIGNvbW1lbnQ6IHRpbWVzdGFtcDoxNzk3NjU3MjA1CWZpbGU6V2VDaGF0UmVsYXlfMC4zLjBfbWFjb3MtYXJtNjQuYXBwLnRhci5negl2ZXJzaW9uOjAuMy4wCkZFd1o5bWduWXFyZ0tnV0YvQjlnRHBraFh5Q2hySUllcThtK2llTndsTXhjSVAzWXFUNk9ua2wyL1RBY3JHc3o1a2lmNG9NUCs1N0lERlNDN244YUNRPT0K",
-      "url": "https://mingmingruyue-hz.oss-cn-hangzhou.aliyuncs.com/2025/WeChatRelay_0.3.0_macos-arm64.app.tar.gz"
+      "signature": "dW50cnVzdGVkIGNvbW1lbnQ6IHNpZ25hdHVyZSBmcm9tIHRhdXJpIHNlY3JldCBrZXkKUlVUSDBGTUhXREhodFVPdVRMOWxzVXRoYjMrajl3MG5nVUIzWkNaOVZqVm1ubkd4U1lRcXc3L2Z0YVI5YmVHei9EbFI2cWxkV00yZVJXc3dWS3Jpa3QwTzNoazJHVGZKZlFrPQp0cnVzdGVkIGNvbW1lbnQ6IHRpbWVzdGFtcDoxNzk4MTc5ODA4CWZpbGU6V2VDaGF0UmVsYXlfMC4zLjFfbWFjb3MtYXJtNjQuYXBwLnRhci5negl2ZXJzaW9uOjAuMy4xCnBWdmFZUW1wOVR0ZEFQTUVMN3hUMmdibDBsL3pNMDhmTEcrcWdNSU40ZW9RNC90akhTVUE4eDNqNmVyT01vbFFaNzZRaWlBa3FsbWZIRE1iT1NZakFBPT0K",
+      "url": "https://mingmingruyue-hz.oss-cn-hangzhou.aliyuncs.com/2025/WeChatRelay_0.3.1_macos-arm64.app.tar.gz"
     },
     "darwin-x86_64": {
-      "signature": "dW50cnVzdGVkIGNvbW1lbnQ6IHNpZ25hdHVyZSBmcm9tIHRhdXJpIHNlY3JldCBrZXkKUlVUSDBGTUhXREhodFFMeGlwYUtsSzRPc2lNb2RJZHhuM2tXeGdvTGliallLTHBwdTNleGpkQlV5dlRtTytSSVB5Rk9VejZObWVSVlU3VndIS2wxMzF3VFdhMVdRZ2FxTkFBPQp0cnVzdGVkIGNvbW1lbnQ6IHRpbWVzdGFtcDoxNzk3NjU3MjQyCWZpbGU6V2VDaGF0UmVsYXlfMC4zLjBfbWFjb3MteDg2XzY0LmFwcC50YXIuZ3oJdmVyc2lvbjowLjMuMAozdVVUcTJzQ1Y4VG1xMzU5T216ZDJYYkltYU1wRWtYZXVNTjBKQVRyejVoc2t4Ry94RkM5MjA3bGR0TWlEMjJsanMwMEhwakxvcUtSbVBlTFZsSjRDZz09Cg==",
-      "url": "https://mingmingruyue-hz.oss-cn-hangzhou.aliyuncs.com/2025/WeChatRelay_0.3.0_macos-x86_64.app.tar.gz"
+      "signature": "dW50cnVzdGVkIGNvbW1lbnQ6IHNpZ25hdHVyZSBmcm9tIHRhdXJpIHNlY3JldCBrZXkKUlVUSDBGTUhXREhodFpScGpCVDFMcVl4ZVhnK0lOYU44R24wd29kZHV5QUMwOVpNSVQvRkdTdVRxcXVGNVJCaEhmOWVUUEV6L3VHejBlWnNNb1RTcE40R1RHRTU5eGtmTndvPQp0cnVzdGVkIGNvbW1lbnQ6IHRpbWVzdGFtcDoxNzk4MTc5ODcyCWZpbGU6V2VDaGF0UmVsYXlfMC4zLjFfbWFjb3MteDg2XzY0LmFwcC50YXIuZ3oJdmVyc2lvbjowLjMuMQpuS3lhOHRpNXZncENYek5oVjZ5SUt4eC94Q2tselEvaVNsVERzWUUzVU9IYm9VOEVWQVVVVXJGcHFrZ0tTVndkTWFidHlkZ2kyY1lKQ2NXSnRia0JBQT09Cg==",
+      "url": "https://mingmingruyue-hz.oss-cn-hangzhou.aliyuncs.com/2025/WeChatRelay_0.3.1_macos-x86_64.app.tar.gz"
     },
     "windows-x86_64": {
-      "signature": "dW50cnVzdGVkIGNvbW1lbnQ6IHNpZ25hdHVyZSBmcm9tIHRhdXJpIHNlY3JldCBrZXkKUlVUSDBGTUhXREhodGZIUUQxQ1piVjhxY2ltUDRsSWJ1RUE0NjJ1OEdWd1Uvb0hMQVZLM0dDdHdXSFJwYVVHUDZyYUZKUG1VNzNHWm05dDdteVRSL1hVNFg5alhNM3RPcnc4PQp0cnVzdGVkIGNvbW1lbnQ6IHRpbWVzdGFtcDoxNzk3NjU4MTk3CWZpbGU6V2VDaGF0UmVsYXlfMC4zLjBfeDY0LXNldHVwLmV4ZQl2ZXJzaW9uOjAuMy4wCm9xSml0cm9raTlpbWhsbStNS0tLRk90MmNrQVZjWUNVdDZpSDVmRWVhVG5lZ2pTcGZCSytUMS9uNzRUN1VVcmN1Tk54ckdRbFRCV3Q4b0pDQVRpZUNBPT0K",
-      "url": "https://mingmingruyue-hz.oss-cn-hangzhou.aliyuncs.com/2025/WeChatRelay_0.3.0_x64-setup.exe"
+      "signature": "dW50cnVzdGVkIGNvbW1lbnQ6IHNpZ25hdHVyZSBmcm9tIHRhdXJpIHNlY3JldCBrZXkKUlVUSDBGTUhXREhodFVkRjhoZzRGOUx1aHZWSTFHR0pOUnpkT0djRW5uYmc1OWw4aVVGYU9UYUc0bERIZG16eFhIV0dlb2NZaVBNOVBObXhqbnFmRTFNcExuOFRnWVA1YVFJPQp0cnVzdGVkIGNvbW1lbnQ6IHRpbWVzdGFtcDoxNzk4MTgwNTg4CWZpbGU6V2VDaGF0UmVsYXlfMC4zLjFfeDY0LXNldHVwLmV4ZQl2ZXJzaW9uOjAuMy4xCkZqbGpncm5BRWx3aVhqdDZLRWJjaWhhSXVrMzNFN05uTWFSb0VUcC9lN1BNaTZpTUVuQzFRamcwRjNXMkV3VURnY1R0L0VkaWVjL21vWTI2NjRRV0RBPT0K",
+      "url": "https://mingmingruyue-hz.oss-cn-hangzhou.aliyuncs.com/2025/WeChatRelay_0.3.1_x64-setup.exe"
     },
     "windows-aarch64": {
-      "signature": "dW50cnVzdGVkIGNvbW1lbnQ6IHNpZ25hdHVyZSBmcm9tIHRhdXJpIHNlY3JldCBrZXkKUlVUSDBGTUhXREhodGNRRVVlQ1VHc2NRMUJHdGIxOTlCdDEwQmFMN3lUTUh3aGNvUFVEOUtPemVxZTRxL2Zwb1FJVEYrRmQwSHBkK2NzVzB3RW5xUkVJczB4TEIyYXhGMGc0PQp0cnVzdGVkIGNvbW1lbnQ6IHRpbWVzdGFtcDoxNzk3NjU4MTk4CWZpbGU6V2VDaGF0UmVsYXlfMC4zLjBfYXJtNjQtc2V0dXAuZXhlCXZlcnNpb246MC4zLjAKdW5Mck05VW11N3pxd0lHdmZCbHZCRmJiaUROUXRtdXNNL3BLWXJlQ3h6bW8wbktEQWdQRjBnUW9ib2IvcjUyK3FqZXBqQktXNnY1eVphdjFoZS8zQlE9PQo=",
-      "url": "https://mingmingruyue-hz.oss-cn-hangzhou.aliyuncs.com/2025/WeChatRelay_0.3.0_arm64-setup.exe"
+      "signature": "dW50cnVzdGVkIGNvbW1lbnQ6IHNpZ25hdHVyZSBmcm9tIHRhdXJpIHNlY3JldCBrZXkKUlVUSDBGTUhXREhodGI0eGt6VFZLWGlIRFdCekttakRVVTFiZ0dQbnlNODVUVERUNUhXV3FLblJ6Tysxa1dUZlRTVVpnTzhBM3hPVTJNY1R1S0paRTJjSEFrRHowMzFYd3dFPQp0cnVzdGVkIGNvbW1lbnQ6IHRpbWVzdGFtcDoxNzk4MTgwNTg4CWZpbGU6V2VDaGF0UmVsYXlfMC4zLjFfYXJtNjQtc2V0dXAuZXhlCXZlcnNpb246MC4zLjEKTWJrQWdpY1JGTG1IM1h6N00vcVRaZldSZTVONUZhWEJ5QVNTQm9RV0lHZ1BMU3RsdEhoWE8ySlFqRjRHSUZFM2xsWUpQVnJINHN1M1lKOFplMG1mQWc9PQo=",
+      "url": "https://mingmingruyue-hz.oss-cn-hangzhou.aliyuncs.com/2025/WeChatRelay_0.3.1_arm64-setup.exe"
     }
   }
 }
