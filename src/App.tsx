@@ -36,6 +36,7 @@ import type {
   AttachmentItem,
   BatchSummary,
   ChatBatch,
+  ChatMessage,
   CliInstallStatus,
   ClipboardRestoreResult,
   ImportOutcome,
@@ -72,6 +73,37 @@ function collapseHomePath(path: string | null | undefined): string {
     .replace(/^\/Users\/[^/]+(?=\/|$)/, "~")
     .replace(/^\/home\/[^/]+(?=\/|$)/, "~")
     .replace(/^[A-Za-z]:\\Users\\[^\\]+(?=\\|$)/, "~");
+}
+
+function isChatRecordPlaceholder(content: string): boolean {
+  const t = content.trim();
+  return t === "[聊天记录]" || t === "[合并转发]" || t === "[Chat History]";
+}
+
+function extractFileRefName(content: string): string | null {
+  const t = content.trim();
+  for (const prefix of ["[文件] ", "[图片] ", "[视频] ", "[语音] "]) {
+    if (t.startsWith(prefix)) {
+      const rest = t.slice(prefix.length).trim();
+      return rest.length > 0 && !rest.includes("\n") ? rest : null;
+    }
+  }
+  return null;
+}
+
+function getDescendantMessages(parentId: string, messages: ChatMessage[]): ChatMessage[] {
+  const result: ChatMessage[] = [];
+  const queue = [parentId];
+  while (queue.length > 0) {
+    const cur = queue.shift()!;
+    for (const m of messages) {
+      if (m.parent_id === cur) {
+        result.push(m);
+        queue.push(m.id);
+      }
+    }
+  }
+  return result;
 }
 
 interface ContextMenuState {
@@ -1028,7 +1060,12 @@ export default function App() {
     [activeBatch]
   );
 
-  // Message single / Shift-range selection (#8)
+  const missingAttachmentSet = useMemo(
+    () => new Set(activeBatch?.missing_attachments ?? []),
+    [activeBatch]
+  );
+
+  // Message single / Shift-range selection (#8) with parent-child nested record cascading
   const handleMessageClickToggle = async (
     idx: number,
     msgId: string,
@@ -1055,6 +1092,60 @@ export default function App() {
     }
 
     lastCheckedIdxRef.current = idx;
+    const allMsgs = activeBatch.messages;
+    const target = allMsgs.find((m) => m.id === msgId);
+    if (!target) return;
+
+    const descendants = isChatRecordPlaceholder(target.content)
+      ? getDescendantMessages(target.id, allMsgs)
+      : [];
+
+    if (descendants.length > 0 || target.parent_id) {
+      const nextMap = new Map<string, boolean>(allMsgs.map((m) => [m.id, m.selected]));
+
+      let cascadeToast: string | undefined;
+      if (descendants.length > 0) {
+        const allDescSelected = descendants.every((d) => d.selected);
+        const desired = !allDescSelected;
+        nextMap.set(target.id, desired);
+        for (const d of descendants) {
+          nextMap.set(d.id, desired);
+        }
+        cascadeToast = desired
+          ? `已联动勾选嵌套记录及 ${descendants.length} 条子消息`
+          : `已联动取消嵌套记录及 ${descendants.length} 条子消息`;
+      } else {
+        nextMap.set(target.id, nextSelected);
+      }
+
+      // Sync ancestor [聊天记录] parents bottom-up
+      const parents = allMsgs
+        .filter((m) => isChatRecordPlaceholder(m.content))
+        .reverse();
+      for (const p of parents) {
+        const pDesc = getDescendantMessages(p.id, allMsgs);
+        if (pDesc.length === 0) continue;
+        const checkedCount = pDesc.filter((d) => nextMap.get(d.id)).length;
+        nextMap.set(p.id, checkedCount > 0);
+      }
+
+      const updates: [string, boolean][] = [];
+      for (const m of allMsgs) {
+        const nextVal = nextMap.get(m.id) ?? m.selected;
+        if (nextVal !== m.selected) {
+          updates.push([m.id, nextVal]);
+        }
+      }
+      if (updates.length > 0) {
+        const outcome = await invokeCmd<ImportOutcome>("set_messages_selected_bulk", {
+          batchId: activeBatch.id,
+          updates,
+        });
+        await syncOutcome(outcome, cascadeToast);
+      }
+      return;
+    }
+
     const outcome = await invokeCmd<ImportOutcome>("set_message_selected", {
       batchId: activeBatch.id,
       messageId: msgId,
@@ -2493,86 +2584,156 @@ export default function App() {
                         没有匹配当前筛选条件的消息
                       </div>
                     ) : (
-                      visibleMessages.map((msg, idx) => (
-                        <div
-                          key={msg.id}
-                          className={`msg-card ${msg.selected ? "" : "unchecked"} ${
-                            msg.is_noise ? "noise-card" : ""
-                          }`}
-                        >
+                      visibleMessages.map((msg, idx) => {
+                        const depth = msg.depth ?? 0;
+                        const isRecord = isChatRecordPlaceholder(msg.content);
+                        const descendants = isRecord
+                          ? getDescendantMessages(msg.id, activeBatch.messages)
+                          : [];
+                        const descSelected = descendants.filter((d) => d.selected).length;
+                        const isPartialParent =
+                          descendants.length > 0 &&
+                          descSelected > 0 &&
+                          descSelected < descendants.length;
+                        const fileRef = extractFileRefName(msg.content);
+                        const isMissingFile = fileRef ? missingAttachmentSet.has(fileRef) : false;
+                        const nestedCls =
+                          depth >= 2
+                            ? "nested-depth-2"
+                            : depth === 1
+                              ? "nested-depth-1"
+                              : "";
+                        return (
                           <div
-                            className="msg-check-zone"
-                            title="点击勾选 · 按住 Shift 可连续范围多选"
-                            onClick={(e) => {
-                              e.preventDefault();
-                              void handleMessageClickToggle(
-                                idx,
-                                msg.id,
-                                !msg.selected,
-                                e.shiftKey
-                              );
-                            }}
+                            key={msg.id}
+                            className={`msg-card ${msg.selected ? "" : "unchecked"} ${
+                              msg.is_noise ? "noise-card" : ""
+                            } ${descendants.length > 0 ? "is-record-parent" : ""} ${nestedCls}`}
                           >
-                            <input
-                              type="checkbox"
-                              className="wr-chk"
-                              checked={msg.selected}
-                              onChange={() => {}}
-                              aria-label="选择此消息"
-                            />
+                            <div
+                              className="msg-check-zone"
+                              title={
+                                descendants.length > 0
+                                  ? "点击联动勾选/取消此嵌套记录及全部子消息"
+                                  : "点击勾选 · 按住 Shift 可连续范围多选"
+                              }
+                              onClick={(e) => {
+                                e.preventDefault();
+                                void handleMessageClickToggle(
+                                  idx,
+                                  msg.id,
+                                  !msg.selected,
+                                  e.shiftKey
+                                );
+                              }}
+                            >
+                              <input
+                                type="checkbox"
+                                className="wr-chk"
+                                checked={msg.selected}
+                                ref={(el) => {
+                                  if (el) el.indeterminate = isPartialParent;
+                                }}
+                                onChange={() => {}}
+                                aria-label="选择此消息"
+                              />
+                            </div>
+                            <div style={{ flex: 1, minWidth: 0 }}>
+                              {(msg.speaker || msg.timestamp) && (
+                                <div
+                                  className="msg-head"
+                                  onClick={(e) =>
+                                    void handleMessageClickToggle(
+                                      idx,
+                                      msg.id,
+                                      !msg.selected,
+                                      e.shiftKey
+                                    )
+                                  }
+                                >
+                                  <span>{msg.speaker ?? "消息"}</span>
+                                  {msg.timestamp && (
+                                    <span className="msg-time">{msg.timestamp}</span>
+                                  )}
+                                  {descendants.length > 0 && (
+                                    <span
+                                      className={`badge ${isPartialParent ? "badge-amber" : "badge-blue"}`}
+                                    >
+                                      嵌套记录 · {descSelected}/{descendants.length} 条
+                                    </span>
+                                  )}
+                                  {depth === 1 && descendants.length === 0 && (
+                                    <span className="badge">L1 嵌套</span>
+                                  )}
+                                  {depth >= 2 && descendants.length === 0 && (
+                                    <span className="badge badge-blue">L{depth} 嵌套</span>
+                                  )}
+                                  {isMissingFile && (
+                                    <span
+                                      className="badge badge-amber"
+                                      title="微信导出压缩包中不含此文件，需先在微信内下载后重转"
+                                    >
+                                      未随微信导出
+                                    </span>
+                                  )}
+                                  {msg.is_noise && (
+                                    <span className="badge badge-amber">已识别噪音</span>
+                                  )}
+                                </div>
+                              )}
+                              <div className="msg-content">{msg.content}</div>
+                            </div>
                           </div>
-                          <div style={{ flex: 1, minWidth: 0 }}>
-                            {(msg.speaker || msg.timestamp) && (
-                              <div
-                                className="msg-head"
-                                onClick={(e) =>
-                                  void handleMessageClickToggle(
-                                    idx,
-                                    msg.id,
-                                    !msg.selected,
-                                    e.shiftKey
-                                  )
-                                }
-                              >
-                                <span>{msg.speaker ?? "消息"}</span>
-                                {msg.timestamp && (
-                                  <span className="msg-time">{msg.timestamp}</span>
-                                )}
-                                {msg.is_noise && (
-                                  <span className="badge badge-amber">已识别噪音</span>
-                                )}
-                              </div>
-                            )}
-                            <div className="msg-content">{msg.content}</div>
-                          </div>
-                        </div>
-                      ))
+                        );
+                      })
                     )}
                   </div>
 
-                  {/* Controllable Attachments Tray with Thumbnails & Bulk Toggle */}
-                  {activeBatch.attachments.length > 0 && (
+                  {/* Controllable Attachments Tray with Missing Reconciliation & Thumbnails */}
+                  {(activeBatch.attachments.length > 0 ||
+                    (activeBatch.missing_attachments?.length ?? 0) > 0) && (
                     <div className="attach-tray">
-                      <div className="attach-head">
-                        <span>附件控制（点击预览 · 取消勾选排除）</span>
-                        <div style={{ display: "flex", alignItems: "center", gap: 6 }}>
-                          <button
-                            type="button"
-                            className="btn btn-sm"
-                            style={{ padding: "2px 6px", fontSize: 10.5 }}
-                            onClick={() => void handleToggleAllAttachments()}
-                          >
-                            {activeBatch.attachments.some((a) => a.selected)
-                              ? "全部排除"
-                              : "全部纳入"}
-                          </button>
-                          <span className="nums">
-                            {activeBatch.attachments.filter((a) => a.selected).length}/
-                            {activeBatch.attachments.length} 已选
-                          </span>
+                      {(activeBatch.missing_attachments?.length ?? 0) > 0 && (
+                        <div className="missing-att-banner">
+                          <div className="missing-att-head">
+                            <span>
+                              ⚠ 微信未导出 {activeBatch.missing_attachments!.length} 个文件（仅保留正文占位，未打包进压缩包）
+                            </span>
+                          </div>
+                          <div className="missing-chips">
+                            {activeBatch.missing_attachments!.map((name) => (
+                              <span key={name} className="missing-chip">
+                                {name}
+                              </span>
+                            ))}
+                          </div>
+                          <div className="missing-tip">
+                            微信桌面端仅打包本地已下载的附件。请先在微信聊天窗口点击下载上述文件后再重新转发。
+                          </div>
                         </div>
-                      </div>
-                      <div className="attach-list">
+                      )}
+                      {activeBatch.attachments.length > 0 && (
+                        <>
+                          <div className="attach-head">
+                            <span>附件控制（点击预览 · 取消勾选排除）</span>
+                            <div style={{ display: "flex", alignItems: "center", gap: 6 }}>
+                              <button
+                                type="button"
+                                className="btn btn-sm"
+                                style={{ padding: "2px 6px", fontSize: 10.5 }}
+                                onClick={() => void handleToggleAllAttachments()}
+                              >
+                                {activeBatch.attachments.some((a) => a.selected)
+                                  ? "全部排除"
+                                  : "全部纳入"}
+                              </button>
+                              <span className="nums">
+                                {activeBatch.attachments.filter((a) => a.selected).length}/
+                                {activeBatch.attachments.length} 已选
+                              </span>
+                            </div>
+                          </div>
+                          <div className="attach-list">
                         {activeBatch.attachments.map((att) => {
                           const thumb = thumbCache[att.path];
                           return (
@@ -2650,7 +2811,9 @@ export default function App() {
                             </div>
                           );
                         })}
-                      </div>
+                          </div>
+                        </>
+                      )}
                     </div>
                   )}
                 </section>

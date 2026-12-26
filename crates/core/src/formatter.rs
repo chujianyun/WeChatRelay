@@ -1,4 +1,5 @@
 use crate::models::{AttachmentKind, ChatBatch, OutputFormat, RedactionEntry};
+use crate::parser::is_chat_record_placeholder;
 use crate::redactor::{apply_redaction, apply_redaction_to_speaker};
 use chrono::Local;
 use std::path::Path;
@@ -109,7 +110,7 @@ pub fn render_batch_with_redaction(
                 let mut msg_blocks = Vec::new();
                 for msg in &selected_msgs {
                     let content = maybe_redact(&msg.content);
-                    let block = match (&msg.speaker, &msg.timestamp) {
+                    let raw_block = match (&msg.speaker, &msg.timestamp) {
                         (Some(sp), Some(ts)) => {
                             format!("**{}** `{}`\n{}", maybe_redact_speaker(sp), ts, content)
                         }
@@ -118,6 +119,16 @@ pub fn render_batch_with_redaction(
                         }
                         (None, Some(ts)) => format!("`{}`\n{}", ts, content),
                         (None, None) => content,
+                    };
+                    let block = if msg.depth > 0 {
+                        let prefix = "> ".repeat(msg.depth as usize);
+                        raw_block
+                            .lines()
+                            .map(|ln| format!("{prefix}{ln}"))
+                            .collect::<Vec<_>>()
+                            .join("\n")
+                    } else {
+                        raw_block
                     };
                     msg_blocks.push(block);
                 }
@@ -155,6 +166,24 @@ pub fn render_batch_with_redaction(
                 sections.push(format!("---\n\n### 附件（本地路径）\n{}", lines.join("\n")));
             }
 
+            if !batch.missing_attachments.is_empty() {
+                let lines: Vec<String> = batch
+                    .missing_attachments
+                    .iter()
+                    .map(|name| {
+                        format!(
+                            "- `{}`（微信未随转发打包，需先在微信内下载后重转）",
+                            maybe_redact(name)
+                        )
+                    })
+                    .collect();
+                sections.push(format!(
+                    "### 微信未导出附件提醒（{} 个）\n{}",
+                    batch.missing_attachments.len(),
+                    lines.join("\n")
+                ));
+            }
+
             sections.join("\n\n")
         }
         OutputFormat::Xml => {
@@ -174,8 +203,23 @@ pub fn render_batch_with_redaction(
                     .unwrap_or_default();
                 let ts = msg.timestamp.as_deref().unwrap_or_default();
                 let body = maybe_redact(&msg.content);
+                let pad = "  ".repeat(msg.depth as usize);
+                let depth_attr = if msg.depth > 0 {
+                    format!(" depth=\"{}\"", msg.depth)
+                } else {
+                    String::new()
+                };
+                let parent_attr = match &msg.parent_id {
+                    Some(pid) => format!(" parent_id=\"{}\"", xml_escape(pid)),
+                    None => String::new(),
+                };
+                let kind_attr = if is_chat_record_placeholder(&msg.content) {
+                    " kind=\"chat_record\""
+                } else {
+                    ""
+                };
                 out.push_str(&format!(
-                    "    <message speaker=\"{}\" time=\"{}\">{}</message>\n",
+                    "    {pad}<message speaker=\"{}\" time=\"{}\"{depth_attr}{parent_attr}{kind_attr}>{}</message>\n",
                     xml_escape(&sp),
                     xml_escape(ts),
                     xml_escape(&body)
@@ -216,6 +260,19 @@ pub fn render_batch_with_redaction(
                 }
                 out.push_str("  </attachments>\n");
             }
+            if !batch.missing_attachments.is_empty() {
+                out.push_str(&format!(
+                    "  <missing_attachments count=\"{}\" reason=\"not_in_wechat_export\">\n",
+                    batch.missing_attachments.len()
+                ));
+                for name in &batch.missing_attachments {
+                    out.push_str(&format!(
+                        "    <missing_file name=\"{}\" />\n",
+                        xml_escape(&maybe_redact(name))
+                    ));
+                }
+                out.push_str("  </missing_attachments>\n");
+            }
             out.push_str("</wechat_context>");
             out
         }
@@ -223,13 +280,23 @@ pub fn render_batch_with_redaction(
             let mut parts = Vec::new();
             for msg in &selected_msgs {
                 let content = maybe_redact(&msg.content);
-                let line = match (&msg.speaker, &msg.timestamp) {
+                let raw_line = match (&msg.speaker, &msg.timestamp) {
                     (Some(sp), Some(ts)) => {
                         format!("{} {}\n{}", maybe_redact_speaker(sp), ts, content)
                     }
                     (Some(sp), None) => format!("{}: {}", maybe_redact_speaker(sp), content),
                     (None, Some(ts)) => format!("[{}] {}", ts, content),
                     (None, None) => content,
+                };
+                let line = if msg.depth > 0 {
+                    let prefix = format!("{}| ", "  ".repeat(msg.depth as usize));
+                    raw_line
+                        .lines()
+                        .map(|ln| format!("{prefix}{ln}"))
+                        .collect::<Vec<_>>()
+                        .join("\n")
+                } else {
+                    raw_line
                 };
                 parts.push(line);
             }
@@ -248,6 +315,21 @@ pub fn render_batch_with_redaction(
                 }
                 text.push_str("附件（本地路径）：\n");
                 text.push_str(&lines.join("\n"));
+            }
+            if !batch.missing_attachments.is_empty() {
+                let lines: Vec<String> = batch
+                    .missing_attachments
+                    .iter()
+                    .map(|name| format!("- {}", maybe_redact(name)))
+                    .collect();
+                if !text.is_empty() {
+                    text.push_str("\n\n");
+                }
+                text.push_str(&format!(
+                    "微信未导出附件提醒（{} 个）：\n{}",
+                    batch.missing_attachments.len(),
+                    lines.join("\n")
+                ));
             }
             text
         }

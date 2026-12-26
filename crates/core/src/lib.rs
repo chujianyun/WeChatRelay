@@ -175,6 +175,8 @@ mod tests {
                 content: "合同见附件".to_string(),
                 selected: true,
                 is_noise: false,
+                depth: 0,
+                parent_id: None,
             }],
             attachments: vec![AttachmentItem {
                 id: "a1".to_string(),
@@ -186,6 +188,7 @@ mod tests {
                 ocr_text: Some("甲方：星辰科技有限公司".to_string()),
                 selected: true,
             }],
+            missing_attachments: Vec::new(),
             redacted: true,
             redaction_map: vec![
                 RedactionEntry {
@@ -440,6 +443,8 @@ mod tests {
             content: "第一条消息\n\n·一夕🐳".to_string(),
             selected: true,
             is_noise: false,
+            depth: 0,
+            parent_id: None,
         }];
         store.save_batch(&legacy).unwrap();
 
@@ -711,5 +716,298 @@ mod tests {
             let decoded: RelayFeedbackEffect = serde_json::from_str(&encoded).unwrap();
             assert_eq!(decoded, variant);
         }
+    }
+
+    #[test]
+    fn parses_nested_wechat_chat_record_with_unindented_continuations_and_formats_all_outputs() {
+        let tmp = TempDir::new().unwrap();
+        let store = RelayStore::open_at(tmp.path().join("data")).unwrap();
+
+        // Exact real WeChat export structure from batch 20261226-122015-edbdd486
+        let transcript = "\
+·何世勇
+2026年12月26日 18:58
+[图片] 微信图片_202612261858_1.jpg
+
+·何世勇
+2026年12月26日 18:58
+[聊天记录]
+
+    ·弘兆客服10-15669580955
+    2026年12月25日 18:57
+    客户名称：彩城
+处理等级：1+
+问题说明：AI扫描生成的染色收货单，数据对应的字段不对，麻烦看下
+
+    ·弘兆客服10-15669580955
+    2026年12月25日 18:57
+    [图片] 微信图片_202612251857_2.jpg
+
+·何世勇
+2026年12月26日 18:58
+[图片] 微信图片_202612261858_3.jpg";
+
+        let outcome = store
+            .import_plain_text(transcript, None, Some(false), false)
+            .unwrap();
+        let msgs = &outcome.batch.messages;
+        assert_eq!(msgs.len(), 5);
+
+        // Parent [聊天记录]
+        assert_eq!(msgs[1].speaker.as_deref(), Some("何世勇"));
+        assert_eq!(msgs[1].content, "[聊天记录]");
+        assert_eq!(msgs[1].depth, 0);
+        assert_eq!(msgs[1].parent_id, None);
+
+        // Nested child 1 (with 0-indent multiline continuations preserved inside nested message)
+        assert_eq!(msgs[2].speaker.as_deref(), Some("弘兆客服10-15669580955"));
+        assert_eq!(msgs[2].depth, 1);
+        assert_eq!(msgs[2].parent_id.as_deref(), Some(msgs[1].id.as_str()));
+        assert_eq!(
+            msgs[2].content,
+            "客户名称：彩城\n处理等级：1+\n问题说明：AI扫描生成的染色收货单，数据对应的字段不对，麻烦看下"
+        );
+
+        // Nested child 2 (image inside [聊天记录])
+        assert_eq!(msgs[3].speaker.as_deref(), Some("弘兆客服10-15669580955"));
+        assert_eq!(msgs[3].depth, 1);
+        assert_eq!(msgs[3].parent_id.as_deref(), Some(msgs[1].id.as_str()));
+        assert_eq!(msgs[3].content, "[图片] 微信图片_202612251857_2.jpg");
+
+        // Next top-level message returns to depth 0
+        assert_eq!(msgs[4].speaker.as_deref(), Some("何世勇"));
+        assert_eq!(msgs[4].depth, 0);
+        assert_eq!(msgs[4].parent_id, None);
+
+        // Markdown output uses blockquotes for nested messages (no 4-space codeblock)
+        let md = render_batch_with_redaction(&outcome.batch, OutputFormat::Markdown, false);
+        assert!(md.contains("> **弘兆客服10-15669580955** `2026年12月25日 18:57`\n> 客户名称：彩城\n> 处理等级：1+\n> 问题说明：AI扫描生成的染色收货单，数据对应的字段不对，麻烦看下"));
+        assert!(md.contains("> **弘兆客服10-15669580955** `2026年12月25日 18:57`\n> [图片] 微信图片_202612251857_2.jpg"));
+        assert!(!md.contains("    ·弘兆客服"));
+
+        // XML output preserves depth, parent_id and kind="chat_record"
+        let xml = render_batch_with_redaction(&outcome.batch, OutputFormat::Xml, false);
+        assert!(xml.contains("kind=\"chat_record\""));
+        assert!(xml.contains("depth=\"1\""));
+        assert!(xml.contains(&format!("parent_id=\"{}\"", msgs[1].id)));
+
+        // Plain output normalizes indentation across multiline continuations
+        let plain = render_batch_with_redaction(&outcome.batch, OutputFormat::Plain, false);
+        assert!(plain.contains("  | 弘兆客服10-15669580955 2026年12月25日 18:57\n  | 客户名称：彩城\n  | 处理等级：1+"));
+
+        // Redaction MUST still map nested speakers to [人物B]
+        let redacted = store.set_redacted(&outcome.batch.id, true, false).unwrap();
+        assert!(redacted
+            .batch
+            .redaction_map
+            .iter()
+            .any(|e| e.original == "弘兆客服10-15669580955" && e.placeholder == "[人物B]"));
+        assert!(redacted
+            .rendered_output
+            .contains("> **[人物B]** `2026年12月25日 18:57`"));
+    }
+
+    #[test]
+    fn parses_two_level_nested_chat_records_and_dedents_multiline_body() {
+        let tmp = TempDir::new().unwrap();
+        let store = RelayStore::open_at(tmp.path().join("data")).unwrap();
+
+        let transcript = "\
+·何世勇
+2026年12月26日 18:58
+[聊天记录]
+
+    ·弘兆客服10-15669580955
+    2026年12月25日 18:58
+    [聊天记录]
+
+        ·彩城厂务-陈工
+        2026年12月25日 18:40
+        字段映射异常补充：
+        缸号被填到了备注栏
+克重与缩水率两列串位
+
+·悟鸣
+2026年12月26日 18:59
+收到";
+
+        let outcome = store
+            .import_plain_text(transcript, None, Some(false), false)
+            .unwrap();
+        let msgs = &outcome.batch.messages;
+        assert_eq!(msgs.len(), 4);
+
+        assert_eq!(msgs[0].depth, 0);
+        assert_eq!(msgs[1].depth, 1);
+        assert_eq!(msgs[1].parent_id.as_deref(), Some(msgs[0].id.as_str()));
+
+        assert_eq!(msgs[2].speaker.as_deref(), Some("彩城厂务-陈工"));
+        assert_eq!(msgs[2].depth, 2);
+        assert_eq!(msgs[2].parent_id.as_deref(), Some(msgs[1].id.as_str()));
+        // All lines dedented cleanly (no stray 8-space or 4-space codeblock indent)
+        assert_eq!(
+            msgs[2].content,
+            "字段映射异常补充：\n缸号被填到了备注栏\n克重与缩水率两列串位"
+        );
+        assert_eq!(msgs[3].depth, 0);
+        assert_eq!(msgs[3].parent_id, None);
+
+        let md = render_batch_with_redaction(&outcome.batch, OutputFormat::Markdown, false);
+        assert!(md.contains("> > **彩城厂务-陈工** `2026年12月25日 18:40`\n> > 字段映射异常补充：\n> > 缸号被填到了备注栏\n> > 克重与缩水率两列串位"));
+
+        let xml = render_batch_with_redaction(&outcome.batch, OutputFormat::Xml, false);
+        assert!(xml.contains("depth=\"2\""));
+    }
+
+    #[test]
+    fn chat_record_placeholder_never_misclassified_as_speaker() {
+        // Edge case: [聊天记录] followed directly by a standalone timestamp line
+        let transcript = "\
+·何世勇
+2026年12月26日 18:58
+[聊天记录]
+2026年12月25日 18:57
+异常无发言人行内容";
+
+        let msgs = crate::parser::parse_transcript(transcript);
+        assert!(
+            !msgs
+                .iter()
+                .any(|m| m.speaker.as_deref() == Some("[聊天记录]")),
+            "[聊天记录] must never be parsed as a speaker: {msgs:?}"
+        );
+    }
+
+    #[test]
+    fn repairs_legacy_flattened_nested_chat_record_batch_losslessly() {
+        let tmp = TempDir::new().unwrap();
+        let store = RelayStore::open_at(tmp.path().join("data")).unwrap();
+
+        let raw_text = "\
+·何世勇
+2026年12月26日 18:58
+[聊天记录]
+
+    ·弘兆客服10-15669580955
+    2026年12月25日 18:57
+    客户名称：彩城
+处理等级：1+";
+
+        let mut legacy = store
+            .import_plain_text(raw_text, None, Some(false), false)
+            .unwrap()
+            .batch;
+        // Simulate pre-fix batch.json where all messages were flattened to depth 0
+        legacy.messages = vec![
+            ChatMessage {
+                id: "old-parent".to_string(),
+                speaker: Some("何世勇".to_string()),
+                timestamp: Some("2026年12月26日 18:58".to_string()),
+                content: "[聊天记录]".to_string(),
+                selected: true,
+                is_noise: false,
+                depth: 0,
+                parent_id: None,
+            },
+            ChatMessage {
+                id: "old-child".to_string(),
+                speaker: Some("弘兆客服10-15669580955".to_string()),
+                timestamp: Some("2026年12月25日 18:57".to_string()),
+                content: "客户名称：彩城\n处理等级：1+".to_string(),
+                selected: false,
+                is_noise: false,
+                depth: 0,
+                parent_id: None,
+            },
+        ];
+        store.save_batch(&legacy).unwrap();
+
+        let repaired = store.get_batch(&legacy.id).unwrap();
+        assert_eq!(repaired.messages.len(), 2);
+        assert_eq!(repaired.messages[0].depth, 0);
+        assert_eq!(repaired.messages[1].depth, 1);
+        assert_eq!(
+            repaired.messages[1].parent_id.as_deref(),
+            Some(repaired.messages[0].id.as_str())
+        );
+        // Preserve user's previous selection flag on matching message
+        assert!(!repaired.messages[1].selected);
+    }
+
+    #[test]
+    fn reconciles_missing_wechat_attachments_for_zip_exports() {
+        let tmp = TempDir::new().unwrap();
+        let store = RelayStore::open_at(tmp.path().join("data")).unwrap();
+
+        let transcript = "\
+·何世勇
+2026年12月26日 18:58
+[图片] 微信图片_202612261858_1.jpg
+
+·何世勇
+2026年12月26日 19:00
+[文件] 华川染色收货单_王嘉睿.rar
+
+·何世勇
+2026年12月26日 19:01
+[文件] 刘宁涛染色_周慧.rar
+
+·何世勇
+2026年12月26日 19:01
+[文件] 万利染厂_周慧.rar
+
+·何世勇
+2026年12月26日 19:01
+[文件] 彩城染色_陈航飞.rar
+
+·何世勇
+2026年12月26日 19:01
+[文件] 海川染色-朱小豪.zip
+
+·何世勇
+2026年12月26日 19:01
+[文件] 晶鑫染色_宗乾昊.rar
+
+·何世勇
+2026年12月26日 19:01
+[文件] 吴华染色-朱小豪.zip";
+
+        let zip_path = make_test_zip(
+            tmp.path(),
+            &[
+                ("聊天记录.txt", transcript.as_bytes()),
+                ("聊天记录内的图片、视频和文件/微信图片_202612261858_1.jpg", b"\xff\xd8\xff"),
+                ("聊天记录内的图片、视频和文件/刘宁涛染色_周慧.rar", b"Rar!"),
+                ("聊天记录内的图片、视频和文件/万利染厂_周慧.rar", b"Rar!"),
+                ("聊天记录内的图片、视频和文件/晶鑫染色_宗乾昊.rar", b"Rar!"),
+            ],
+        );
+
+        let outcome = store
+            .import_paths(&[zip_path], None, Some(false), false)
+            .unwrap();
+
+        assert_eq!(outcome.batch.attachments.len(), 4);
+        assert_eq!(
+            outcome.batch.missing_attachments,
+            vec![
+                "华川染色收货单_王嘉睿.rar".to_string(),
+                "彩城染色_陈航飞.rar".to_string(),
+                "海川染色-朱小豪.zip".to_string(),
+                "吴华染色-朱小豪.zip".to_string(),
+            ]
+        );
+        assert!(outcome.rendered_output.contains("微信未导出附件提醒（4 个）"));
+        assert!(outcome.rendered_output.contains("华川染色收货单_王嘉睿.rar"));
+
+        let xml = render_batch_with_redaction(&outcome.batch, OutputFormat::Xml, false);
+        assert!(xml.contains("<missing_attachments count=\"4\""));
+        assert!(xml.contains("海川染色-朱小豪.zip"));
+
+        // Plain-text import without files/ZIP must NOT falsely report missing attachments
+        let plain_outcome = store
+            .import_plain_text(transcript, None, Some(false), false)
+            .unwrap();
+        assert!(plain_outcome.batch.missing_attachments.is_empty());
     }
 }

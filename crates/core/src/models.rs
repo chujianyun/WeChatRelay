@@ -41,6 +41,10 @@ pub struct ChatMessage {
     pub content: String,
     pub selected: bool,
     pub is_noise: bool,
+    #[serde(default)]
+    pub depth: u8,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub parent_id: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -127,6 +131,8 @@ pub struct ChatBatch {
     pub raw_text: String,
     pub messages: Vec<ChatMessage>,
     pub attachments: Vec<AttachmentItem>,
+    #[serde(default)]
+    pub missing_attachments: Vec<String>,
     pub redacted: bool,
     pub redaction_map: Vec<RedactionEntry>,
     pub include_ocr: bool,

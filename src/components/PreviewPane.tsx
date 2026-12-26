@@ -94,6 +94,7 @@ function renderSourceWithSyntaxTint(
     let cls = "";
     if (format === "markdown") {
       if (line.startsWith("# ") || line.startsWith("### ")) cls = "md-line-h";
+      else if (line.startsWith("> > ")) cls = "md-line-quote-2";
       else if (line.startsWith("> ")) cls = "md-line-quote";
       else if (line.startsWith("**") && line.includes("**")) cls = "md-line-speaker";
       else if (line === "---") cls = "md-line-meta";
@@ -103,10 +104,19 @@ function renderSourceWithSyntaxTint(
         trimmed.startsWith("<wechat_context") ||
         trimmed === "</wechat_context>" ||
         trimmed === "<messages>" ||
-        trimmed === "</messages>"
+        trimmed === "</messages>" ||
+        trimmed.startsWith("<missing_attachments") ||
+        trimmed === "</missing_attachments>"
       ) {
         cls = "md-line-meta";
+      } else if (trimmed.includes('depth="2"')) {
+        cls = "md-line-quote-2";
+      } else if (trimmed.includes('depth="1"') || trimmed.includes('depth="')) {
+        cls = "md-line-quote";
       }
+    } else if (format === "plain") {
+      if (line.startsWith("    | ")) cls = "md-line-quote-2";
+      else if (line.startsWith("  | ")) cls = "md-line-quote";
     }
 
     return (
@@ -182,8 +192,11 @@ export const PreviewPane: React.FC<PreviewPaneProps> = ({
             ? applyClientRedaction(msg.speaker, batch.redacted, batch.redaction_map)
             : null;
           const body = applyClientRedaction(msg.content, batch.redacted, batch.redaction_map);
+          const depth = msg.depth ?? 0;
+          const nestedClass =
+            depth >= 2 ? " reader-nested-2" : depth === 1 ? " reader-nested-1" : "";
           return (
-            <div key={msg.id} className="reader-msg">
+            <div key={msg.id} className={`reader-msg${nestedClass}`}>
               {(sp || msg.timestamp) && (
                 <div className="reader-msg-head">
                   {sp && (
@@ -197,6 +210,8 @@ export const PreviewPane: React.FC<PreviewPaneProps> = ({
                     </span>
                   )}
                   {msg.timestamp && <span className="msg-time">{msg.timestamp}</span>}
+                  {depth === 1 && <span className="badge">引用 L1</span>}
+                  {depth >= 2 && <span className="badge badge-blue">引用 L{depth}</span>}
                 </div>
               )}
               <div className="reader-msg-content">
@@ -261,6 +276,24 @@ export const PreviewPane: React.FC<PreviewPaneProps> = ({
                 <code>{att.file_name}</code>
               </div>
             ))}
+          </div>
+        </>
+      )}
+
+      {(batch.missing_attachments?.length ?? 0) > 0 && (
+        <>
+          <div className="reader-section-title">
+            微信未导出附件提醒（{batch.missing_attachments!.length} 个）
+          </div>
+          <div className="missing-att-banner" style={{ marginBottom: 0 }}>
+            {batch.missing_attachments!.map((name) => {
+              const display = applyClientRedaction(name, batch.redacted, batch.redaction_map);
+              return (
+                <div key={name}>
+                  • <code>{display}</code>（微信未随转发打包，请先在微信内下载后重转）
+                </div>
+              );
+            })}
           </div>
         </>
       )}

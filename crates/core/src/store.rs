@@ -6,7 +6,7 @@ use crate::models::{
     InboxConsumeReport, InboxImportError, MergeOutcome, OutputFormat, RestoreResult,
 };
 use crate::ocr::{recognize_image_text_with_cancel, DEFAULT_OCR_TIMEOUT};
-use crate::parser::{is_date_or_time_like, parse_transcript};
+use crate::parser::{find_missing_attachments, is_date_or_time_like, parse_transcript};
 use crate::redactor::{build_redaction_map, restore_redacted_text_detailed};
 use anyhow::{anyhow, Context, Result};
 use chrono::{Duration as ChronoDuration, Utc};
@@ -189,6 +189,7 @@ impl RelayStore {
             }
         };
         let messages = parse_transcript(&payload.raw_text);
+        let missing_attachments = find_missing_attachments(&messages, &payload.attachments);
 
         let inferred_title = title.unwrap_or_else(|| {
             if paths.len() == 1 {
@@ -211,6 +212,7 @@ impl RelayStore {
             raw_text: payload.raw_text,
             messages,
             attachments: payload.attachments,
+            missing_attachments,
             redacted: false,
             redaction_map: Vec::new(),
             include_ocr: false,
@@ -260,6 +262,7 @@ impl RelayStore {
             raw_text: cleaned,
             messages,
             attachments: Vec::new(),
+            missing_attachments: Vec::new(),
             redacted: false,
             redaction_map: Vec::new(),
             include_ocr: false,
@@ -289,37 +292,84 @@ impl RelayStore {
     }
 
     fn repair_legacy_misparse(&self, batch: &mut ChatBatch) -> bool {
-        if batch.raw_text.trim().is_empty() {
-            return false;
-        }
-        let has_date_speaker = batch.messages.iter().any(|m| {
-            m.speaker
-                .as_deref()
-                .map(is_date_or_time_like)
-                .unwrap_or(false)
-        });
-        if !has_date_speaker {
-            return false;
-        }
-        let reparsed = parse_transcript(&batch.raw_text);
-        if reparsed.is_empty()
-            || reparsed.iter().any(|m| {
+        let mut changed = false;
+
+        if !batch.raw_text.trim().is_empty() {
+            let has_date_speaker = batch.messages.iter().any(|m| {
                 m.speaker
                     .as_deref()
                     .map(is_date_or_time_like)
                     .unwrap_or(false)
-            })
-        {
-            return false;
+            });
+            let needs_nested_repair = batch.messages.iter().all(|m| m.depth == 0)
+                && (batch.raw_text.contains("[聊天记录]")
+                    || batch.raw_text.contains("[合并转发]"));
+
+            if has_date_speaker || needs_nested_repair {
+                let mut reparsed = parse_transcript(&batch.raw_text);
+                let reparsed_valid = !reparsed.is_empty()
+                    && !reparsed.iter().any(|m| {
+                        m.speaker
+                            .as_deref()
+                            .map(is_date_or_time_like)
+                            .unwrap_or(false)
+                    });
+                let should_replace = if has_date_speaker {
+                    reparsed_valid
+                } else {
+                    reparsed_valid && reparsed.iter().any(|m| m.depth > 0)
+                };
+
+                if should_replace {
+                    // Preserve user selection states by matching (speaker, timestamp, content)
+                    let mut prev_selected: HashMap<(Option<String>, Option<String>, String), Vec<bool>> =
+                        HashMap::new();
+                    for old in &batch.messages {
+                        let key = (
+                            old.speaker.clone(),
+                            old.timestamp.clone(),
+                            old.content.trim().to_string(),
+                        );
+                        prev_selected.entry(key).or_default().push(old.selected);
+                    }
+                    let mut consumed: HashMap<(Option<String>, Option<String>, String), usize> =
+                        HashMap::new();
+                    for msg in &mut reparsed {
+                        let key = (
+                            msg.speaker.clone(),
+                            msg.timestamp.clone(),
+                            msg.content.trim().to_string(),
+                        );
+                        if let Some(flags) = prev_selected.get(&key) {
+                            let idx = consumed.entry(key).or_insert(0);
+                            if *idx < flags.len() {
+                                msg.selected = flags[*idx];
+                                *idx += 1;
+                            }
+                        }
+                    }
+
+                    let settings = self.load_settings();
+                    batch.messages = reparsed;
+                    batch.redaction_map = build_redaction_map(
+                        batch,
+                        settings.redact_speakers,
+                        &settings.custom_redact_terms,
+                    );
+                    changed = true;
+                }
+            }
         }
-        let settings = self.load_settings();
-        batch.messages = reparsed;
-        batch.redaction_map = build_redaction_map(
-            batch,
-            settings.redact_speakers,
-            &settings.custom_redact_terms,
-        );
-        true
+
+        if batch.source_dir.is_some() {
+            let computed = find_missing_attachments(&batch.messages, &batch.attachments);
+            if batch.missing_attachments != computed {
+                batch.missing_attachments = computed;
+                changed = true;
+            }
+        }
+
+        changed
     }
 
     pub fn get_batch(&self, batch_id: &str) -> Result<ChatBatch> {
@@ -831,13 +881,14 @@ impl RelayStore {
 
         // Deduplicate overlapping messages across batch boundaries while preserving order
         let mut merged_msgs = first_msgs;
-        let mut existing_sigs: HashSet<(Option<String>, Option<String>, String)> = merged_msgs
+        let mut existing_sigs: HashSet<(Option<String>, Option<String>, String, u8)> = merged_msgs
             .iter()
             .map(|m| {
                 (
                     m.speaker.clone(),
                     m.timestamp.clone(),
                     m.content.trim().to_string(),
+                    m.depth,
                 )
             })
             .collect();
@@ -847,6 +898,7 @@ impl RelayStore {
                 msg.speaker.clone(),
                 msg.timestamp.clone(),
                 msg.content.trim().to_string(),
+                msg.depth,
             );
             if existing_sigs.contains(&sig) {
                 deduplicated_count += 1;
@@ -891,6 +943,10 @@ impl RelayStore {
         target.messages = merged_msgs;
         target.attachments = merged_atts;
         target.raw_text = merged_raw;
+        if target.source_dir.is_some() || source.source_dir.is_some() {
+            target.missing_attachments =
+                find_missing_attachments(&target.messages, &target.attachments);
+        }
         target.include_ocr = target.include_ocr || source.include_ocr;
         target.redaction_map = sticky_seed;
         target.redaction_map = build_redaction_map(

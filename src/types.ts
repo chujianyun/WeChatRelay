@@ -63,6 +63,8 @@ export interface ChatMessage {
   content: string;
   selected: boolean;
   is_noise: boolean;
+  depth?: number;
+  parent_id?: string | null;
 }
 
 export interface RedactionEntry {
@@ -181,6 +183,7 @@ export interface ChatBatch {
   raw_text: string;
   messages: ChatMessage[];
   attachments: AttachmentItem[];
+  missing_attachments?: string[];
   redacted: boolean;
   redaction_map: RedactionEntry[];
   include_ocr: boolean;

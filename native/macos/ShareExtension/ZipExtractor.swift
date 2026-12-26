@@ -203,6 +203,7 @@ enum RelayMarkdownFormatter {
             let cleaned = cleanText(raw)
             return cleaned.isEmpty ? nil : (url.lastPathComponent, cleaned)
         }
+        let formattedBodies: [(String, String)] = bodies.map { ($0.0, formatTranscriptBody($0.1)) }
 
         let formatter = DateFormatter()
         formatter.dateFormat = "yyyy-MM-dd HH:mm"
@@ -211,10 +212,10 @@ enum RelayMarkdownFormatter {
         var sections: [String] = []
         sections.append("# 微信聊天记录（\(nowStr)）\n\n> 附件：\(attachments.count) 个｜来源：WeChatRelay")
 
-        if bodies.count == 1 {
-            sections.append(bodies[0].1)
-        } else if bodies.count > 1 {
-            sections.append(bodies.map { "### \($0.0)\n\($0.1)" }.joined(separator: "\n\n"))
+        if formattedBodies.count == 1 {
+            sections.append(formattedBodies[0].1)
+        } else if formattedBodies.count > 1 {
+            sections.append(formattedBodies.map { "### \($0.0)\n\($0.1)" }.joined(separator: "\n\n"))
         }
 
         if !attachments.isEmpty {
@@ -227,12 +228,19 @@ enum RelayMarkdownFormatter {
             sections.append("---\n\n### 附件（本地路径）\n" + lines.joined(separator: "\n"))
         }
 
+        let combinedRaw = bodies.map(\.1).joined(separator: "\n\n")
+        let missing = findMissingAttachments(in: combinedRaw, presentFiles: attachments)
+        if !missing.isEmpty {
+            let missLines = missing.map { "- `\($0)`（微信未随转发打包，需先在微信内下载后重转）" }
+            sections.append("### 微信未导出附件提醒（\(missing.count) 个）\n" + missLines.joined(separator: "\n"))
+        }
+
         let md = sections.joined(separator: "\n\n")
         return (md, md.count, attachments.count)
     }
 
     static func formatPlainText(_ raw: String) -> (markdown: String, charCount: Int, attachmentCount: Int) {
-        let cleaned = cleanText(raw)
+        let cleaned = formatTranscriptBody(cleanText(raw))
         let formatter = DateFormatter()
         formatter.dateFormat = "yyyy-MM-dd HH:mm"
         let nowStr = formatter.string(from: Date())
@@ -249,21 +257,199 @@ enum RelayMarkdownFormatter {
         return String(decoding: data, as: UTF8.self)
     }
 
-    private static func collapseHomePrefix(_ rawPath: String) -> String {
-        let home = FileManager.default.homeDirectoryForCurrentUser.path
-        if !home.isEmpty && rawPath.hasPrefix(home) {
-            let rest = String(rawPath.dropFirst(home.count))
-            if rest.isEmpty || rest.hasPrefix("/") {
-                return "~\(rest)"
-            }
-        }
+    static func collapseHomePrefix(
+        _ rawPath: String,
+        currentHome: String = FileManager.default.homeDirectoryForCurrentUser.path
+    ) -> String {
+        // Always collapse real macOS user home `/Users/<user>` first so sandboxed
+        // ShareExtension container paths (`/Users/<user>/Library/Containers/.../Data/...`)
+        // preserve their real `~/Library/Containers/.../Data/...` subpath instead of
+        // producing a nonexistent `~/Library/Application Support/...` path.
         if rawPath.hasPrefix("/Users/") {
             let after = rawPath.dropFirst("/Users/".count)
             if let slashIdx = after.firstIndex(of: "/") {
                 return "~\(after[slashIdx...])"
             }
+            if !after.isEmpty {
+                return "~"
+            }
+        }
+        if rawPath.hasPrefix("/home/") {
+            let after = rawPath.dropFirst("/home/".count)
+            if let slashIdx = after.firstIndex(of: "/") {
+                return "~\(after[slashIdx...])"
+            }
+            if !after.isEmpty {
+                return "~"
+            }
+        }
+        if !currentHome.isEmpty && !currentHome.contains("/Library/Containers/") && rawPath.hasPrefix(currentHome) {
+            let rest = String(rawPath.dropFirst(currentHome.count))
+            if rest.isEmpty || rest.hasPrefix("/") {
+                return "~\(rest)"
+            }
         }
         return rawPath
+    }
+
+    private static let timestampRegex: NSRegularExpression? = try? NSRegularExpression(
+        pattern: #"^(?:(?:\d{4}年\d{1,2}月\d{1,2}日|\d{1,2}月\d{1,2}日|\d{4}[-/.]\d{1,2}[-/.]\d{1,2}|\d{1,2}[-/]\d{1,2}|今天|昨天|前天|星期[一二三四五六日天]|周[一二三四五六日天]|上午|下午|晚上|凌晨|中午|[A-Za-z]{3,9}\s+\d{1,2},?\s+\d{4})\s+)?\d{1,2}:\d{2}(?::\d{2})?(?:\s*[APap][Mm])?$"#
+    )
+
+    private static let bodyPrefixes: [String] = [
+        "http://", "https://", "[图片]", "[链接]", "[文件]", "[视频]", "[语音]",
+        "[动画表情]", "[表情]", "[聊天记录]", "[合并转发]", "[Chat History]",
+        "[小程序]", "[位置]", "[名片]", "[音乐]", "[转账]", "[红包]", "[通话]", "[引用]", "> ",
+    ]
+
+    private static func leadingIndentSpaces(_ line: String) -> Int {
+        var count = 0
+        for ch in line {
+            if ch == " " { count += 1 }
+            else if ch == "\t" { count += 4 }
+            else { break }
+        }
+        return count
+    }
+
+    private static func dedentLine(_ line: String, maxSpaces: Int) -> String {
+        guard maxSpaces > 0 else { return line }
+        var removed = 0
+        var idx = line.startIndex
+        while idx < line.endIndex && removed < maxSpaces {
+            let ch = line[idx]
+            if ch == " " {
+                removed += 1
+                idx = line.index(after: idx)
+            } else if ch == "\t" {
+                removed += 4
+                idx = line.index(after: idx)
+            } else {
+                break
+            }
+        }
+        return String(line[idx...])
+    }
+
+    private static func isTimestampLine(_ line: String) -> Bool {
+        let t = line.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !t.isEmpty, let re = timestampRegex else { return false }
+        let range = NSRange(t.startIndex..<t.endIndex, in: t)
+        return re.firstMatch(in: t, range: range) != nil
+    }
+
+    private static func cleanSpeaker(_ line: String) -> String {
+        var t = line.trimmingCharacters(in: .whitespacesAndNewlines)
+        while t.hasPrefix("·") || t.hasPrefix("•") {
+            t.removeFirst()
+            t = t.trimmingCharacters(in: .whitespacesAndNewlines)
+        }
+        return t
+    }
+
+    private static func isTwoLineHeader(_ speakerLine: String, _ tsLine: String) -> Bool {
+        guard leadingIndentSpaces(speakerLine) == leadingIndentSpaces(tsLine) else { return false }
+        guard isTimestampLine(tsLine) else { return false }
+        let t = speakerLine.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !t.isEmpty, t.count <= 48, !isTimestampLine(t) else { return false }
+        if bodyPrefixes.contains(where: { t.hasPrefix($0) }) { return false }
+        return !cleanSpeaker(t).isEmpty
+    }
+
+    private static func formatTranscriptBody(_ raw: String) -> String {
+        let lines = raw.components(separatedBy: "\n")
+        var hits = 0
+        if lines.count >= 2 {
+            for i in 0..<(lines.count - 1) where isTwoLineHeader(lines[i], lines[i + 1]) {
+                hits += 1
+            }
+        }
+        guard hits >= 1 else { return raw }
+
+        var blocks: [String] = []
+        var curSpeaker: String?
+        var curTs: String?
+        var curDepth = 0
+        var bodyLines: [String] = []
+        var parentDepthStack: [Int] = []
+
+        func flush() {
+            let dedented = bodyLines.map { dedentLine($0, maxSpaces: curDepth * 4) }
+            let content = dedented.joined(separator: "\n").trimmingCharacters(in: .whitespacesAndNewlines)
+            if curSpeaker != nil || !content.isEmpty {
+                let rawBlock: String
+                if let sp = curSpeaker, let ts = curTs {
+                    rawBlock = "**\(sp)** `\(ts)`\n\(content)"
+                } else {
+                    rawBlock = content
+                }
+                if curDepth > 0 {
+                    let prefix = String(repeating: "> ", count: curDepth)
+                    let quoted = rawBlock.components(separatedBy: "\n").map { "\(prefix)\($0)" }.joined(separator: "\n")
+                    blocks.append(quoted)
+                } else {
+                    blocks.append(rawBlock)
+                }
+                if content == "[聊天记录]" || content == "[合并转发]" || content == "[Chat History]" {
+                    while let last = parentDepthStack.last, last >= curDepth {
+                        parentDepthStack.removeLast()
+                    }
+                    parentDepthStack.append(curDepth)
+                }
+            }
+            curSpeaker = nil
+            curTs = nil
+            bodyLines.removeAll(keepingCapacity: true)
+        }
+
+        var i = 0
+        while i < lines.count {
+            if i + 1 < lines.count && isTwoLineHeader(lines[i], lines[i + 1]) {
+                if curSpeaker != nil || !bodyLines.isEmpty {
+                    flush()
+                }
+                let rawIndent = leadingIndentSpaces(lines[i]) / 4
+                if rawIndent == 0 {
+                    parentDepthStack.removeAll()
+                    curDepth = 0
+                } else {
+                    while let last = parentDepthStack.last, last >= rawIndent {
+                        parentDepthStack.removeLast()
+                    }
+                    if let last = parentDepthStack.last {
+                        curDepth = min(last + 1, rawIndent)
+                    } else {
+                        curDepth = rawIndent
+                    }
+                }
+                curSpeaker = cleanSpeaker(lines[i])
+                curTs = lines[i + 1].trimmingCharacters(in: .whitespacesAndNewlines)
+                i += 2
+            } else {
+                bodyLines.append(lines[i])
+                i += 1
+            }
+        }
+        flush()
+        return blocks.isEmpty ? raw : blocks.joined(separator: "\n\n")
+    }
+
+    private static func findMissingAttachments(in rawText: String, presentFiles: [URL]) -> [String] {
+        let present = Set(presentFiles.map { $0.lastPathComponent.trimmingCharacters(in: .whitespacesAndNewlines) })
+        let prefixes = ["[文件] ", "[图片] ", "[视频] ", "[语音] "]
+        var seen = Set<String>()
+        var missing: [String] = []
+        for rawLine in rawText.components(separatedBy: "\n") {
+            let t = rawLine.trimmingCharacters(in: .whitespacesAndNewlines)
+            for p in prefixes where t.hasPrefix(p) {
+                let name = String(t.dropFirst(p.count)).trimmingCharacters(in: .whitespacesAndNewlines)
+                if !name.isEmpty && !present.contains(name) && seen.insert(name).inserted {
+                    missing.append(name)
+                }
+                break
+            }
+        }
+        return missing
     }
 
     private static func isNoiseLine(_ line: String) -> Bool {

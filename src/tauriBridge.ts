@@ -228,6 +228,213 @@ function getMockState() {
       : "light";
   const cliInit = buildInitialMockCliStatus(params);
 
+  const b0: ChatBatch = {
+    id: "preview-nested",
+    title: "微信聊天 · 1798287262-4D9B6F-Zip归档",
+    created_at: new Date(now - 60 * 1000).toISOString(),
+    source_dir: "/mock/batches/20261226-122015-edbdd486/files",
+    raw_text: "",
+    redacted: false,
+    include_ocr: false,
+    messages: [
+      {
+        id: "nm1",
+        speaker: "何世勇",
+        timestamp: "2026年12月26日 18:58",
+        content: "[图片] 微信图片_202612261858_1.jpg",
+        selected: true,
+        is_noise: false,
+        depth: 0,
+        parent_id: null,
+      },
+      {
+        id: "nm2",
+        speaker: "何世勇",
+        timestamp: "2026年12月26日 18:58",
+        content: "[聊天记录]",
+        selected: true,
+        is_noise: false,
+        depth: 0,
+        parent_id: null,
+      },
+      {
+        id: "nm3",
+        speaker: "弘兆客服10-15669580955",
+        timestamp: "2026年12月25日 18:57",
+        content:
+          "客户名称：彩城\n处理等级：1+\n问题说明：AI扫描生成的染色收货单，数据对应的字段不对，麻烦看下",
+        selected: true,
+        is_noise: false,
+        depth: 1,
+        parent_id: "nm2",
+      },
+      {
+        id: "nm4",
+        speaker: "弘兆客服10-15669580955",
+        timestamp: "2026年12月25日 18:57",
+        content: "[图片] 微信图片_202612251857_2.jpg",
+        selected: true,
+        is_noise: false,
+        depth: 1,
+        parent_id: "nm2",
+      },
+      {
+        id: "nm4b",
+        speaker: "弘兆客服10-15669580955",
+        timestamp: "2026年12月25日 18:58",
+        content: "[聊天记录]",
+        selected: true,
+        is_noise: false,
+        depth: 1,
+        parent_id: "nm2",
+      },
+      {
+        id: "nm4c",
+        speaker: "彩城厂务-陈工",
+        timestamp: "2026年12月25日 18:40",
+        content: "字段映射异常补充：\n缸号被填到了备注栏\n克重与缩水率两列串位，请优先看下",
+        selected: true,
+        is_noise: false,
+        depth: 2,
+        parent_id: "nm4b",
+      },
+      {
+        id: "nm5",
+        speaker: "悟鸣",
+        timestamp: "2026年12月26日 18:59",
+        content: "都提供哈",
+        selected: true,
+        is_noise: false,
+        depth: 0,
+        parent_id: null,
+      },
+      {
+        id: "nm6",
+        speaker: "何世勇",
+        timestamp: "2026年12月26日 19:00",
+        content: "[文件] 华川染色收货单_王嘉睿.rar",
+        selected: true,
+        is_noise: false,
+        depth: 0,
+        parent_id: null,
+      },
+      {
+        id: "nm7",
+        speaker: "何世勇",
+        timestamp: "2026年12月26日 19:01",
+        content: "[文件] 刘宁涛染色_周慧.rar",
+        selected: true,
+        is_noise: false,
+        depth: 0,
+        parent_id: null,
+      },
+      {
+        id: "nm8",
+        speaker: "何世勇",
+        timestamp: "2026年12月26日 19:01",
+        content: "[文件] 万利染厂_周慧.rar",
+        selected: true,
+        is_noise: false,
+        depth: 0,
+        parent_id: null,
+      },
+      {
+        id: "nm9",
+        speaker: "何世勇",
+        timestamp: "2026年12月26日 19:01",
+        content: "[文件] 彩城染色_陈航飞.rar",
+        selected: true,
+        is_noise: false,
+        depth: 0,
+        parent_id: null,
+      },
+      {
+        id: "nm10",
+        speaker: "何世勇",
+        timestamp: "2026年12月26日 19:01",
+        content: "[文件] 海川染色-朱小豪.zip",
+        selected: true,
+        is_noise: false,
+        depth: 0,
+        parent_id: null,
+      },
+      {
+        id: "nm11",
+        speaker: "何世勇",
+        timestamp: "2026年12月26日 19:01",
+        content: "[文件] 晶鑫染色_宗乾昊.rar",
+        selected: true,
+        is_noise: false,
+        depth: 0,
+        parent_id: null,
+      },
+      {
+        id: "nm12",
+        speaker: "何世勇",
+        timestamp: "2026年12月26日 19:01",
+        content: "[文件] 吴华染色-朱小豪.zip",
+        selected: true,
+        is_noise: false,
+        depth: 0,
+        parent_id: null,
+      },
+    ],
+    attachments: [
+      {
+        id: "na1",
+        file_name: "微信图片_202612261858_1.jpg",
+        path: "/mock/微信图片_202612261858_1.jpg",
+        kind: "image",
+        ocr_text: null,
+        selected: true,
+      },
+      {
+        id: "na2",
+        file_name: "微信图片_202612251857_2.jpg",
+        path: "/mock/微信图片_202612251857_2.jpg",
+        kind: "image",
+        ocr_text: null,
+        selected: true,
+      },
+      {
+        id: "na3",
+        file_name: "刘宁涛染色_周慧.rar",
+        path: "/mock/刘宁涛染色_周慧.rar",
+        kind: "file",
+        ocr_text: null,
+        selected: true,
+      },
+      {
+        id: "na4",
+        file_name: "万利染厂_周慧.rar",
+        path: "/mock/万利染厂_周慧.rar",
+        kind: "file",
+        ocr_text: null,
+        selected: true,
+      },
+      {
+        id: "na5",
+        file_name: "晶鑫染色_宗乾昊.rar",
+        path: "/mock/晶鑫染色_宗乾昊.rar",
+        kind: "file",
+        ocr_text: null,
+        selected: true,
+      },
+    ],
+    missing_attachments: [
+      "华川染色收货单_王嘉睿.rar",
+      "彩城染色_陈航飞.rar",
+      "海川染色-朱小豪.zip",
+      "吴华染色-朱小豪.zip",
+    ],
+    redaction_map: [
+      { placeholder: "[人物A]", original: "何世勇", category: "speaker", excluded: false, hit_count: 9 },
+      { placeholder: "[人物B]", original: "弘兆客服10-15669580955", category: "speaker", excluded: false, hit_count: 3 },
+      { placeholder: "[人物C]", original: "彩城厂务-陈工", category: "speaker", excluded: false, hit_count: 1 },
+      { placeholder: "[人物D]", original: "悟鸣", category: "speaker", excluded: false, hit_count: 1 },
+    ],
+  };
+
   const b1: ChatBatch = {
     id: "preview-b1",
     title: "客户A 报价与合同讨论群",
@@ -411,7 +618,7 @@ function getMockState() {
       relay_feedback_effect: "quantum_portal",
       relay_feedback_sound: true,
     },
-    batches: emptyMode ? [] : [b1, b2, b3],
+    batches: emptyMode ? [] : [b0, b1, b2, b3],
     cliStatus: cliInit.status,
     cliSimulateReadonlyError: cliInit.readonlyError,
   };
@@ -433,20 +640,29 @@ function mockApplyRedact(text: string, batch: ChatBatch): string {
 function mockRender(batch: ChatBatch, fmt: OutputFormat): [string, number] {
   const selMsgs = batch.messages.filter((m) => m.selected);
   const selAtts = batch.attachments.filter((a) => a.selected);
+  const missing = batch.missing_attachments ?? [];
   const title = mockApplyRedact(batch.title, batch);
   let out = "";
   if (fmt === "markdown") {
     const parts: string[] = [];
     parts.push(
-      `# ${title}（2026-12-19 12:41）\n\n> 消息数：${selMsgs.length} 条｜附件：${selAtts.length} 个｜状态：${batch.redacted ? "已脱敏" : "原文"}`
+      `# ${title}（2026-12-26 20:20）\n\n> 消息数：${selMsgs.length} 条｜附件：${selAtts.length} 个｜状态：${batch.redacted ? "已脱敏" : "原文"}`
     );
     if (selMsgs.length > 0) {
       parts.push(
         selMsgs
-          .map(
-            (m) =>
-              `**${mockApplyRedact(m.speaker ?? "消息", batch)}** \`${m.timestamp ?? ""}\`\n${mockApplyRedact(m.content, batch)}`
-          )
+          .map((m) => {
+            const rawBlock = `**${mockApplyRedact(m.speaker ?? "消息", batch)}** \`${m.timestamp ?? ""}\`\n${mockApplyRedact(m.content, batch)}`;
+            const depth = m.depth ?? 0;
+            if (depth > 0) {
+              const prefix = "> ".repeat(depth);
+              return rawBlock
+                .split("\n")
+                .map((ln) => `${prefix}${ln}`)
+                .join("\n");
+            }
+            return rawBlock;
+          })
           .join("\n\n")
       );
     }
@@ -465,27 +681,63 @@ function mockRender(batch: ChatBatch, fmt: OutputFormat): [string, number] {
     if (selAtts.length > 0) {
       parts.push(
         `---\n\n### 附件（本地路径）\n` +
-          selAtts.map((a) => `- [图片] \`~/Library/Application Support/WeChatRelay/${a.file_name}\``).join("\n")
+          selAtts
+            .map(
+              (a) =>
+                `- [${a.kind === "image" ? "图片" : "文件"}] \`~/Library/Application Support/WeChatRelay/${mockApplyRedact(a.file_name, batch)}\``
+            )
+            .join("\n")
+      );
+    }
+    if (missing.length > 0) {
+      parts.push(
+        `### 微信未导出附件提醒（${missing.length} 个）\n` +
+          missing
+            .map((name) => `- \`${mockApplyRedact(name, batch)}\`（微信未随转发打包，需先在微信内下载后重转）`)
+            .join("\n")
       );
     }
     out = parts.join("\n\n");
   } else if (fmt === "xml") {
-    out =
-      `<wechat_context title="${title}" redacted="${batch.redacted}">\n  <messages>\n` +
-      selMsgs
-        .map(
-          (m) =>
-            `    <message speaker="${mockApplyRedact(m.speaker ?? "", batch)}" time="${m.timestamp ?? ""}">${mockApplyRedact(m.content, batch)}</message>`
-        )
-        .join("\n") +
-      `\n  </messages>\n</wechat_context>`;
+    const lines = [
+      `<wechat_context title="${title}" redacted="${batch.redacted}">`,
+      `  <messages>`,
+      ...selMsgs.map((m) => {
+        const depth = m.depth ?? 0;
+        const pad = "  ".repeat(depth);
+        const depthAttr = depth > 0 ? ` depth="${depth}"` : "";
+        const parentAttr = m.parent_id ? ` parent_id="${m.parent_id}"` : "";
+        const kindAttr = m.content.trim() === "[聊天记录]" ? ` kind="chat_record"` : "";
+        return `    ${pad}<message speaker="${mockApplyRedact(m.speaker ?? "", batch)}" time="${m.timestamp ?? ""}"${depthAttr}${parentAttr}${kindAttr}>${mockApplyRedact(m.content, batch)}</message>`;
+      }),
+      `  </messages>`,
+    ];
+    if (missing.length > 0) {
+      lines.push(`  <missing_attachments count="${missing.length}" reason="not_in_wechat_export">`);
+      for (const name of missing) {
+        lines.push(`    <missing_file name="${mockApplyRedact(name, batch)}" />`);
+      }
+      lines.push(`  </missing_attachments>`);
+    }
+    lines.push(`</wechat_context>`);
+    out = lines.join("\n");
   } else {
-    out = selMsgs
-      .map(
-        (m) =>
-          `[${m.timestamp ?? ""}] ${mockApplyRedact(m.speaker ?? "", batch)}: ${mockApplyRedact(m.content, batch)}`
-      )
-      .join("\n");
+    const parts = selMsgs.map((m) => {
+      const rawLine = `${mockApplyRedact(m.speaker ?? "", batch)} ${m.timestamp ?? ""}\n${mockApplyRedact(m.content, batch)}`;
+      const depth = m.depth ?? 0;
+      if (depth > 0) {
+        const prefix = `${"  ".repeat(depth)}| `;
+        return rawLine
+          .split("\n")
+          .map((ln) => `${prefix}${ln}`)
+          .join("\n");
+      }
+      return rawLine;
+    });
+    out = parts.join("\n\n");
+    if (missing.length > 0) {
+      out += `\n\n微信未导出附件提醒（${missing.length} 个）：\n${missing.map((n) => `- ${mockApplyRedact(n, batch)}`).join("\n")}`;
+    }
   }
   const tokens = Math.max(40, Math.round(out.length * 0.65));
   return [out, tokens];
